@@ -18,7 +18,7 @@ import ClientOrdersModal from './components/ClientOrdersModal';
 import ClientProfileModal from './components/ClientProfileModal';
 import AdminDashboardModal, { AdminTab } from './components/AdminDashboardModal';
 import { PRODUCTS, REVIEWS } from './data/mockData';
-import { Product, CartItem, Review, StoreSettings, SavedOrder, UserProfile } from './types';
+import { Product, CartItem, Review, StoreSettings, SavedOrder, UserProfile, AvailabilitySlot } from './types';
 import { getImageUrl, getGoogleDriveFallbackUrl } from './utils/image';
 import { sanitizeExternalUrl, sanitizeMailtoEmail } from './utils/security';
 import { auth } from './firebase';
@@ -33,13 +33,52 @@ import {
   subscribeToUserOrders,
   subscribeToAllOrders,
   subscribeToAllUsers,
+  subscribeToAvailability,
+  normalizeProductStock,
   saveOrder,
   deleteOrder,
   loadUserCart,
   saveUserCart,
   isAdminEmail,
+  fetchDriveFolderPhotos,
 } from './services/firebaseService';
-import { ArrowRight, Sparkles, Instagram, Mail, MapPin, Check, Pencil, ShieldAlert } from 'lucide-react';
+import {
+  ArrowRight,
+  Sparkles,
+  Instagram,
+  Mail,
+  MapPin,
+  Check,
+  Pencil,
+  ShieldAlert,
+  ChevronLeft,
+  ChevronRight,
+  Bell,
+} from 'lucide-react';
+
+function playAdminOrderChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = [659.25, 880];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+      gain.gain.setValueAtTime(0.08, now + idx * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.14);
+      osc.stop(now + idx * 0.14 + 0.3);
+    });
+  } catch {
+    // Ignore Web Audio blocks when page is not yet interacted with
+  }
+}
 
 export default function App() {
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
@@ -59,6 +98,7 @@ export default function App() {
   const [userOrders, setUserOrders] = useState<SavedOrder[]>([]);
   const [allOrders, setAllOrders] = useState<SavedOrder[]>([]);
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
+  const [availabilitySlots, setAvailabilitySlots] = useState<AvailabilitySlot[]>([]);
 
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -70,8 +110,12 @@ export default function App() {
   const [adminEditingProduct, setAdminEditingProduct] = useState<Product | null>(null);
   const [previewImage, setPreviewImage] = useState<{ src: string; alt: string } | null>(null);
   const [appToast, setAppToast] = useState<string | null>(null);
+  const [driveFolderPhotos, setDriveFolderPhotos] = useState<string[]>([]);
+  const [heroSlideIndex, setHeroSlideIndex] = useState(0);
+  const [isHeroPaused, setIsHeroPaused] = useState(false);
 
   const hasLoadedCartForUid = useRef<string | null>(null);
+  const seenPendingOrderIdsRef = useRef<Set<string> | null>(null);
 
   const showToast = (msg: string) => {
     setAppToast(msg);
@@ -144,10 +188,18 @@ export default function App() {
       },
       (detail) => reportPermissionDenied('reviews', detail)
     );
+    const unsubAvailability = subscribeToAvailability(
+      (slots) => {
+        clearPermissionChannel('availability');
+        setAvailabilitySlots(slots);
+      },
+      (detail) => reportPermissionDenied('availability', detail)
+    );
     return () => {
       unsubProducts();
       unsubSettings();
       unsubReviews();
+      unsubAvailability();
     };
   }, []);
 
@@ -190,10 +242,29 @@ export default function App() {
   }, [authReady, uid]);
 
   useEffect(() => {
-    if (!authReady || !isAdmin) return;
+    if (!authReady || !isAdmin) {
+      seenPendingOrderIdsRef.current = null;
+      return;
+    }
     const unsubAllOrders = subscribeToAllOrders(
       (orders) => {
         clearPermissionChannel('allOrders');
+        const pendingIds = new Set(
+          orders.filter((o) => o.status === 'sent_whatsapp').map((o) => o.id)
+        );
+        if (seenPendingOrderIdsRef.current !== null) {
+          let hasNewOrder = false;
+          pendingIds.forEach((id) => {
+            if (!seenPendingOrderIdsRef.current?.has(id)) {
+              hasNewOrder = true;
+            }
+          });
+          if (hasNewOrder) {
+            playAdminOrderChime();
+            showToast('Novo pedido recebido! Verifique e aceite no Painel Admin.');
+          }
+        }
+        seenPendingOrderIdsRef.current = pendingIds;
         setAllOrders(orders);
       },
       (detail) => reportPermissionDenied('allOrders', detail)
@@ -236,6 +307,58 @@ export default function App() {
       ? storeSettings.howItWorksSteps
       : DEFAULT_STORE_SETTINGS.howItWorksSteps || [];
 
+  const heroSlides = useMemo(() => {
+    const saved = (
+      storeSettings.heroImages && storeSettings.heroImages.length > 0
+        ? storeSettings.heroImages
+        : [storeSettings.heroImage]
+    ).filter(Boolean);
+
+    if (driveFolderPhotos.length > 0) {
+      const merged = [...driveFolderPhotos];
+      for (const item of saved) {
+        if (!item.includes('drive.google.com/') && !merged.includes(item)) {
+          merged.push(item);
+        }
+      }
+      return merged.slice(0, 30);
+    }
+
+    return saved.length > 0 ? saved : [DEFAULT_STORE_SETTINGS.heroImage];
+  }, [storeSettings.heroImages, storeSettings.heroImage, driveFolderPhotos]);
+
+  useEffect(() => {
+    const folderUrl = storeSettings.heroDriveFolderUrl?.trim();
+    if (!folderUrl) {
+      setDriveFolderPhotos([]);
+      return;
+    }
+    let cancelled = false;
+    void fetchDriveFolderPhotos(folderUrl).then((res) => {
+      if (!cancelled && res.ok && res.images.length > 0) {
+        setDriveFolderPhotos(res.images);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [storeSettings.heroDriveFolderUrl]);
+
+  useEffect(() => {
+    setHeroSlideIndex((prev) => (prev >= heroSlides.length ? 0 : prev));
+  }, [heroSlides.length]);
+
+  useEffect(() => {
+    if (heroSlides.length <= 1 || isHeroPaused) return;
+    const timer = setInterval(() => {
+      setHeroSlideIndex((prev) => (prev + 1) % heroSlides.length);
+    }, 4500);
+    return () => clearInterval(timer);
+  }, [heroSlides.length, isHeroPaused]);
+
+  const safeHeroIndex = heroSlideIndex % Math.max(1, heroSlides.length);
+  const activeHeroImage = heroSlides[safeHeroIndex] || storeSettings.heroImage;
+
   const filteredProducts = useMemo(() => {
     return products.filter((product) => {
       const matchesSearch =
@@ -246,15 +369,29 @@ export default function App() {
     });
   }, [products, searchQuery, selectedCategory]);
 
+  const pendingApprovalOrders = useMemo(
+    () => allOrders.filter((o) => o.status === 'sent_whatsapp'),
+    [allOrders]
+  );
+
   const handleAddToCart = (product: Product, quantity: number = 1) => {
+    const maxStock = normalizeProductStock(product.stock);
+    if (maxStock === 0) {
+      showToast('Este kit está temporariamente indisponível.');
+      return;
+    }
     setCartItems((prev) => {
       const existing = prev.find((item) => item.id === product.id);
       if (existing) {
+        const nextQty = Math.min(maxStock, existing.quantity + quantity);
+        if (nextQty === existing.quantity) {
+          showToast(`Limite de ${maxStock} unidade(s) disponível em estoque.`);
+        }
         return prev.map((item) =>
-          item.id === product.id ? { ...item, quantity: item.quantity + quantity } : item
+          item.id === product.id ? { ...item, quantity: nextQty } : item
         );
       }
-      return [...prev, { ...product, quantity }];
+      return [...prev, { ...product, quantity: Math.min(maxStock, Math.max(1, quantity)) }];
     });
     setIsCartOpen(true);
   };
@@ -285,10 +422,12 @@ export default function App() {
 
   const handleSaveOrder = async ({
     eventDate,
+    eventTime,
     notes,
     status,
   }: {
     eventDate?: string;
+    eventTime?: string;
     notes?: string;
     status: 'saved' | 'sent_whatsapp';
   }) => {
@@ -304,6 +443,7 @@ export default function App() {
           items: cartItems,
           total,
           eventDate,
+          eventTime,
           notes,
           status,
         },
@@ -320,6 +460,7 @@ export default function App() {
             items: cartItems,
             total,
             eventDate,
+            eventTime,
             notes,
             status,
             createdAt: new Date().toISOString(),
@@ -327,10 +468,14 @@ export default function App() {
           ...prev,
         ]);
       }
+      if (status === 'sent_whatsapp') {
+        setCartItems([]);
+        setIsCartOpen(false);
+      }
       showToast(
         status === 'saved'
           ? 'Compra salva em "Minhas Compras"!'
-          : 'Reserva salva no seu histórico!'
+          : 'Pedido registrado! Aguardando aceitação do administrador.'
       );
     } catch {
       showToast('Não foi possível salvar o pedido.');
@@ -379,6 +524,8 @@ export default function App() {
         onOpenProfile={() => setIsProfileModalOpen(true)}
         onOpenOrders={() => setIsOrdersModalOpen(true)}
         onOpenAdmin={() => openAdminTab('overview')}
+        onOpenAdminOrders={() => openAdminTab('orders')}
+        pendingOrdersCount={isAdmin ? pendingApprovalOrders.length : 0}
         onLogout={() => void handleLogout()}
       />
 
@@ -395,6 +542,23 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {isAdmin && pendingApprovalOrders.length > 0 && !isAdminModalOpen && (
+        <div className="bg-pink-50 border-b border-pink-200 px-4 py-3 text-xs text-pink-950 flex flex-wrap items-center justify-center gap-3">
+          <span className="inline-flex items-center gap-2 font-bold">
+            <Bell size={15} className="text-pink-600 animate-bounce shrink-0" />
+            Você tem {pendingApprovalOrders.length} pedido
+            {pendingApprovalOrders.length > 1 ? 's' : ''} aguardando verificação e aceitação!
+          </span>
+          <button
+            type="button"
+            onClick={() => openAdminTab('orders')}
+            className="bg-pink-500 hover:bg-pink-600 text-white px-3.5 py-1.5 rounded-lg font-bold transition-colors"
+          >
+            Verificar e Aceitar
+          </button>
+        </div>
+      )}
 
       {userProfile &&
         isAdminEmail(userProfile.email) &&
@@ -481,25 +645,89 @@ export default function App() {
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 1.2, ease: 'easeOut' }}
-              className="relative aspect-[4/3] sm:aspect-square lg:aspect-auto h-full min-h-[250px] sm:min-h-[400px] md:min-h-[450px] px-6 sm:px-0"
+              onMouseEnter={() => setIsHeroPaused(true)}
+              onMouseLeave={() => setIsHeroPaused(false)}
+              className="relative aspect-[4/3] sm:aspect-square lg:aspect-auto h-full min-h-[250px] sm:min-h-[400px] md:min-h-[450px] px-6 sm:px-0 group/hero"
             >
               <div className="absolute inset-6 sm:inset-0 bg-pink-100/50 rounded-[2rem] md:rounded-[4rem] rotate-3 -z-10" />
-              <img
-                key={storeSettings.heroImage}
-                src={getImageUrl(storeSettings.heroImage)}
-                alt={`Decoração ${storeSettings.storeName}`}
-                className="w-full h-full object-cover rounded-[2rem] md:rounded-[4rem] shadow-3xl grayscale-[20%] hover:grayscale-0 transition-all duration-700"
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  const target = e.target as HTMLImageElement;
-                  const attempt = Number(target.dataset.driveAttempt || '0') + 1;
-                  const alt = getGoogleDriveFallbackUrl(storeSettings.heroImage, attempt);
-                  if (alt) {
-                    target.dataset.driveAttempt = String(attempt);
-                    target.src = alt;
-                  }
-                }}
-              />
+              <div
+                onClick={() =>
+                  setPreviewImage({
+                    src: activeHeroImage,
+                    alt: `Decoração ${storeSettings.storeName}`,
+                  })
+                }
+                className="relative w-full h-full overflow-hidden rounded-[2rem] md:rounded-[4rem] shadow-3xl bg-gray-100 cursor-pointer"
+              >
+                <AnimatePresence mode="wait">
+                  <motion.img
+                    key={`${safeHeroIndex}-${activeHeroImage}`}
+                    src={getImageUrl(activeHeroImage)}
+                    alt={`Decoração ${storeSettings.storeName}`}
+                    initial={{ opacity: 0.25, scale: 1.03 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0.25 }}
+                    transition={{ duration: 0.65, ease: 'easeOut' }}
+                    className="w-full h-full object-cover grayscale-[10%] group-hover/hero:grayscale-0 transition-all duration-700"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      const target = e.target as HTMLImageElement;
+                      const attempt = Number(target.dataset.driveAttempt || '0') + 1;
+                      const alt = getGoogleDriveFallbackUrl(activeHeroImage, attempt);
+                      if (alt) {
+                        target.dataset.driveAttempt = String(attempt);
+                        target.src = alt;
+                      }
+                    }}
+                  />
+                </AnimatePresence>
+
+                {heroSlides.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setHeroSlideIndex((prev) => (prev - 1 + heroSlides.length) % heroSlides.length);
+                      }}
+                      aria-label="Foto anterior"
+                      className="absolute left-3 sm:left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/85 hover:bg-white text-gray-900 shadow-lg flex items-center justify-center opacity-0 group-hover/hero:opacity-100 transition-opacity"
+                    >
+                      <ChevronLeft size={18} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setHeroSlideIndex((prev) => (prev + 1) % heroSlides.length);
+                      }}
+                      aria-label="Próxima foto"
+                      className="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/85 hover:bg-white text-gray-900 shadow-lg flex items-center justify-center opacity-0 group-hover/hero:opacity-100 transition-opacity"
+                    >
+                      <ChevronRight size={18} />
+                    </button>
+
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute bottom-4 right-5 sm:bottom-6 sm:right-8 flex items-center gap-1.5 bg-black/35 backdrop-blur-md px-3 py-1.5 rounded-full"
+                    >
+                      {heroSlides.map((_, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setHeroSlideIndex(idx)}
+                          aria-label={`Ver foto ${idx + 1}`}
+                          className={`h-1.5 rounded-full transition-all ${
+                            idx === safeHeroIndex
+                              ? 'w-5 bg-pink-400'
+                              : 'w-1.5 bg-white/70 hover:bg-white'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
               <div className="absolute -bottom-6 -left-6 bg-white p-6 rounded-3xl shadow-xl hidden xl:block">
                 <div className="flex items-center gap-4">
                   <div className="w-10 h-10 bg-pink-500 rounded-full flex items-center justify-center text-white font-bold text-sm">
@@ -711,11 +939,16 @@ export default function App() {
         isOpen={isCartOpen}
         onClose={() => setIsCartOpen(false)}
         items={cartItems}
+        products={products}
+        availabilitySlots={availabilitySlots}
         onRemove={handleRemoveFromCart}
         onUpdateQuantity={handleUpdateQuantity}
         whatsappNumber={storeSettings.whatsappNumber}
         userProfile={userProfile}
-        onOpenAuth={() => setIsAuthModalOpen(true)}
+        onOpenAuth={(subtitle) => {
+          setAuthModalSubtitle(subtitle);
+          setIsAuthModalOpen(true);
+        }}
         onSaveOrder={handleSaveOrder}
       />
 

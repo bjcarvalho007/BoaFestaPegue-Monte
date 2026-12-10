@@ -16,6 +16,7 @@ import {
   History,
   Settings,
   LogIn,
+  Bell,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile } from '../types';
@@ -35,6 +36,8 @@ interface NavbarProps {
   onOpenProfile: () => void;
   onOpenOrders: () => void;
   onOpenAdmin: () => void;
+  onOpenAdminOrders?: () => void;
+  pendingOrdersCount?: number;
   onLogout: () => void;
 }
 
@@ -51,6 +54,8 @@ export default function Navbar({
   onOpenProfile,
   onOpenOrders,
   onOpenAdmin,
+  onOpenAdminOrders,
+  pendingOrdersCount = 0,
   onLogout,
 }: NavbarProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -115,13 +120,33 @@ export default function Navbar({
               <Search size={20} />
             </button>
 
+            {isAdmin && pendingOrdersCount > 0 && (
+              <button
+                type="button"
+                onClick={onOpenAdminOrders || onOpenAdmin}
+                className="relative p-2.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-full transition-colors"
+                aria-label={`${pendingOrdersCount} pedido(s) aguardando aprovação`}
+                title="Pedidos aguardando aceitação"
+              >
+                <Bell size={18} className="animate-bounce" />
+                <span className="absolute -top-1 -right-1 bg-pink-600 text-white text-[9px] font-black min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center border-2 border-white tabular-nums">
+                  {pendingOrdersCount}
+                </span>
+              </button>
+            )}
+
             {isAdmin && (
               <button
-                onClick={onOpenAdmin}
+                onClick={pendingOrdersCount > 0 && onOpenAdminOrders ? onOpenAdminOrders : onOpenAdmin}
                 className="hidden sm:flex items-center gap-1.5 bg-pink-500 text-white px-4 py-2.5 rounded-full text-[10px] font-black uppercase tracking-widest hover:bg-pink-600 transition-all shadow-lg shadow-pink-200"
               >
                 <Settings size={14} />
                 Painel Admin
+                {pendingOrdersCount > 0 && (
+                  <span className="ml-0.5 bg-white text-pink-600 px-1.5 py-0.5 rounded-full text-[9px] font-black tabular-nums">
+                    {pendingOrdersCount}
+                  </span>
+                )}
               </button>
             )}
 
@@ -330,12 +355,21 @@ export default function Navbar({
                         <button
                           onClick={() => {
                             setIsMenuOpen(false);
-                            onOpenAdmin();
+                            if (pendingOrdersCount > 0 && onOpenAdminOrders) {
+                              onOpenAdminOrders();
+                            } else {
+                              onOpenAdmin();
+                            }
                           }}
                           className="w-full flex items-center justify-center gap-2 bg-pink-500 text-white py-3.5 rounded-2xl text-xs font-black uppercase tracking-widest"
                         >
                           <Settings size={16} />
                           Painel Admin
+                          {pendingOrdersCount > 0 && (
+                            <span className="bg-white text-pink-600 px-2 py-0.5 rounded-full text-[10px] font-black tabular-nums">
+                              {pendingOrdersCount}
+                            </span>
+                          )}
                         </button>
                       )}
                       <button

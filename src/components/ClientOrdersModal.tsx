@@ -4,7 +4,7 @@
  */
 
 import { motion, AnimatePresence } from 'motion/react';
-import { X, ShoppingBag, RotateCcw, Calendar, Trash2, Sparkles } from 'lucide-react';
+import { X, ShoppingBag, RotateCcw, Calendar, Clock, Trash2, Sparkles } from 'lucide-react';
 import { SavedOrder, OrderStatus } from '../types';
 import { getImageUrl } from '../utils/image';
 
@@ -18,9 +18,10 @@ interface ClientOrdersModalProps {
 
 const STATUS_BADGES: Record<OrderStatus, { label: string; className: string }> = {
   saved: { label: 'Salvo para Depois', className: 'bg-gray-100 text-gray-700' },
-  sent_whatsapp: { label: 'Enviado no WhatsApp', className: 'bg-emerald-50 text-emerald-700' },
-  confirmed: { label: 'Confirmado', className: 'bg-pink-50 text-pink-600' },
+  sent_whatsapp: { label: 'Aguardando Aprovação', className: 'bg-amber-50 text-amber-700' },
+  confirmed: { label: 'Pedido Aceito!', className: 'bg-emerald-50 text-emerald-700' },
   completed: { label: 'Concluído', className: 'bg-blue-50 text-blue-700' },
+  rejected: { label: 'Indisponível / Recusado', className: 'bg-red-50 text-red-600' },
 };
 
 export default function ClientOrdersModal({
@@ -97,11 +98,21 @@ export default function ClientOrdersModal({
                               {new Date(order.createdAt).toLocaleDateString('pt-BR')}
                             </span>
                           </div>
-                          {order.eventDate && (
-                            <p className="text-xs text-gray-600 flex items-center gap-1.5 mt-2">
-                              <Calendar size={13} className="text-pink-500" />
-                              Data da festa: <strong>{order.eventDate}</strong>
-                            </p>
+                          {(order.eventDate || order.eventTime) && (
+                            <div className="flex flex-wrap items-center gap-3 mt-2 text-xs text-gray-600">
+                              {order.eventDate && (
+                                <span className="flex items-center gap-1.5">
+                                  <Calendar size={13} className="text-pink-500" />
+                                  Data: <strong>{order.eventDate}</strong>
+                                </span>
+                              )}
+                              {order.eventTime && (
+                                <span className="flex items-center gap-1.5">
+                                  <Clock size={13} className="text-pink-500" />
+                                  Horário: <strong>{order.eventTime}</strong>
+                                </span>
+                              )}
+                            </div>
                           )}
                         </div>
 

@@ -27,6 +27,14 @@ import {
   Search,
   ArrowLeft,
   ExternalLink,
+  FolderOpen,
+  ChevronLeft,
+  ChevronRight,
+  Bell,
+  CheckCircle2,
+  XCircle,
+  Calendar,
+  Clock,
 } from 'lucide-react';
 import {
   Product,
@@ -52,9 +60,16 @@ import {
   uploadKitImage,
   isAdminEmail,
   testFirestoreAdminAccess,
+  fetchDriveFolderPhotos,
+  normalizeProductStock,
 } from '../services/firebaseService';
 import { PRODUCTS } from '../data/mockData';
-import { getImageUrl, getGoogleDriveFallbackUrl } from '../utils/image';
+import {
+  getImageUrl,
+  getGoogleDriveFallbackUrl,
+  isGoogleDriveFolderUrl,
+  normalizeImageForStorage,
+} from '../utils/image';
 import { sanitizePhoneDigits } from '../utils/security';
 
 export type AdminTab = 'overview' | 'products' | 'store' | 'orders' | 'reviews' | 'users';
@@ -81,15 +96,17 @@ const EMPTY_PRODUCT: Product = {
   name: '',
   description: '',
   price: 40,
+  stock: 1,
   category: 'Festa',
   image: '',
 };
 
 const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   saved: 'Salvo pelo Cliente',
-  sent_whatsapp: 'Enviado WhatsApp',
-  confirmed: 'Confirmado',
+  sent_whatsapp: 'Aguardando Aprovação',
+  confirmed: 'Aceito / Confirmado',
   completed: 'Concluído',
+  rejected: 'Recusado / Indisponível',
 };
 
 const TAB_TITLES: Record<AdminTab, string> = {
@@ -131,8 +148,14 @@ export default function AdminDashboardModal({
   const [settingsForm, setSettingsForm] = useState<StoreSettings>({
     ...DEFAULT_STORE_SETTINGS,
     ...storeSettings,
+    heroImages:
+      storeSettings.heroImages && storeSettings.heroImages.length > 0
+        ? storeSettings.heroImages
+        : [storeSettings.heroImage || DEFAULT_STORE_SETTINGS.heroImage],
   });
   const [categoriesText, setCategoriesText] = useState(storeSettings.categories.join(', '));
+  const [newHeroPhotoUrl, setNewHeroPhotoUrl] = useState('');
+  const [isLoadingDriveFolder, setIsLoadingDriveFolder] = useState(false);
 
   const [editingReview, setEditingReview] = useState<Review | null>(null);
   const [isCreatingReview, setIsCreatingReview] = useState(false);
@@ -144,9 +167,14 @@ export default function AdminDashboardModal({
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
+    const resolvedHeroImages =
+      storeSettings.heroImages && storeSettings.heroImages.length > 0
+        ? storeSettings.heroImages
+        : [storeSettings.heroImage || DEFAULT_STORE_SETTINGS.heroImage];
     setSettingsForm({
       ...DEFAULT_STORE_SETTINGS,
       ...storeSettings,
+      heroImages: resolvedHeroImages,
       howItWorksSteps:
         storeSettings.howItWorksSteps && storeSettings.howItWorksSteps.length > 0
           ? storeSettings.howItWorksSteps
@@ -233,17 +261,135 @@ export default function AdminDashboardModal({
     }
   };
 
-  const handleHeroImageUpload = async (file: File) => {
+  const heroSlidesForm = useMemo(() => {
+    const list = (settingsForm.heroImages || []).filter(Boolean);
+    if (list.length > 0) return list;
+    if (settingsForm.heroImage && !isGoogleDriveFolderUrl(settingsForm.heroImage)) {
+      return [settingsForm.heroImage];
+    }
+    return [];
+  }, [settingsForm.heroImages, settingsForm.heroImage]);
+
+  const handleFetchHeroDriveFolder = async (folderInput?: string) => {
+    const targetUrl = (folderInput ?? settingsForm.heroDriveFolderUrl ?? '').trim();
+    if (!targetUrl) {
+      showToast('error', 'Cole o link da pasta do Google Drive primeiro.');
+      return;
+    }
+    setIsLoadingDriveFolder(true);
+    try {
+      const result = await fetchDriveFolderPhotos(targetUrl);
+      if (!result.ok || result.images.length === 0) {
+        showToast('error', result.error || 'Nenhuma foto encontrada nesta pasta.');
+        return;
+      }
+      setSettingsForm((prev) => {
+        const manualNonDrive = (prev.heroImages || []).filter(
+          (img) => img && !img.includes('drive.google.com/') && img !== DEFAULT_STORE_SETTINGS.heroImage
+        );
+        const combined = Array.from(new Set([...result.images, ...manualNonDrive])).slice(0, 30);
+        return {
+          ...prev,
+          heroDriveFolderUrl: targetUrl,
+          heroImages: combined,
+          heroImage: combined[0] || prev.heroImage,
+        };
+      });
+      showToast(
+        'success',
+        `${result.images.length} foto(s) carregadas da pasta do Drive! Clique em Publicar Alterações.`
+      );
+    } finally {
+      setIsLoadingDriveFolder(false);
+    }
+  };
+
+  const handleAddHeroUrlOrFolder = async () => {
+    const trimmed = newHeroPhotoUrl.trim();
+    if (!trimmed) return;
+    if (isGoogleDriveFolderUrl(trimmed)) {
+      setSettingsForm((prev) => ({ ...prev, heroDriveFolderUrl: trimmed }));
+      setNewHeroPhotoUrl('');
+      await handleFetchHeroDriveFolder(trimmed);
+      return;
+    }
+    const normalized = normalizeImageForStorage(trimmed);
+    setSettingsForm((prev) => {
+      const current = (prev.heroImages && prev.heroImages.length > 0
+        ? prev.heroImages
+        : prev.heroImage && !isGoogleDriveFolderUrl(prev.heroImage)
+          ? [prev.heroImage]
+          : []
+      ).filter(Boolean);
+      if (current.includes(normalized)) return prev;
+      const next = [...current, normalized].slice(0, 30);
+      return {
+        ...prev,
+        heroImages: next,
+        heroImage: next[0] || prev.heroImage,
+      };
+    });
+    setNewHeroPhotoUrl('');
+    showToast('success', 'Foto adicionada à capa! Clique em Publicar Alterações.');
+  };
+
+  const handleHeroImagesUpload = async (files: FileList) => {
+    if (!files || files.length === 0) return;
     setIsUploadingImage(true);
     try {
-      const url = await uploadKitImage(file, 'hero');
-      setSettingsForm((prev) => ({ ...prev, heroImage: url }));
-      showToast('success', 'Foto principal carregada! Clique em Publicar Alterações.');
+      const uploadedUrls: string[] = [];
+      for (const file of Array.from(files).slice(0, 12)) {
+        const url = await uploadKitImage(file, 'hero');
+        uploadedUrls.push(url);
+      }
+      setSettingsForm((prev) => {
+        const current = (prev.heroImages && prev.heroImages.length > 0
+          ? prev.heroImages
+          : prev.heroImage && !isGoogleDriveFolderUrl(prev.heroImage)
+            ? [prev.heroImage]
+            : []
+        ).filter(Boolean);
+        const next = Array.from(new Set([...current, ...uploadedUrls])).slice(0, 30);
+        return {
+          ...prev,
+          heroImages: next,
+          heroImage: next[0] || prev.heroImage,
+        };
+      });
+      showToast(
+        'success',
+        `${uploadedUrls.length} foto(s) comprimidas e adicionadas! Clique em Publicar Alterações.`
+      );
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Erro ao processar a imagem.');
     } finally {
       setIsUploadingImage(false);
     }
+  };
+
+  const handleMoveHeroSlide = (index: number, direction: -1 | 1) => {
+    setSettingsForm((prev) => {
+      const list = [...(prev.heroImages || [])];
+      const target = index + direction;
+      if (target < 0 || target >= list.length) return prev;
+      [list[index], list[target]] = [list[target], list[index]];
+      return {
+        ...prev,
+        heroImages: list,
+        heroImage: list[0] || prev.heroImage,
+      };
+    });
+  };
+
+  const handleRemoveHeroSlide = (index: number) => {
+    setSettingsForm((prev) => {
+      const list = (prev.heroImages || []).filter((_, i) => i !== index);
+      return {
+        ...prev,
+        heroImages: list,
+        heroImage: list[0] || DEFAULT_STORE_SETTINGS.heroImage,
+      };
+    });
   };
 
   const handleSaveProduct = async (e: FormEvent) => {
@@ -302,8 +448,26 @@ export default function AdminDashboardModal({
         ? parsedCategories
         : ['Todos', ...parsedCategories];
 
+      let nextForm = { ...settingsForm };
+      if (isGoogleDriveFolderUrl(nextForm.heroImage)) {
+        nextForm.heroDriveFolderUrl = nextForm.heroImage.trim();
+        nextForm.heroImage = heroSlidesForm[0] || DEFAULT_STORE_SETTINGS.heroImage;
+      }
+
+      if (nextForm.heroDriveFolderUrl && heroSlidesForm.length <= 1) {
+        const res = await fetchDriveFolderPhotos(nextForm.heroDriveFolderUrl);
+        if (res.ok && res.images.length > 0) {
+          nextForm = {
+            ...nextForm,
+            heroImages: res.images,
+            heroImage: res.images[0],
+          };
+          setSettingsForm(nextForm);
+        }
+      }
+
       await saveStoreSettings({
-        ...settingsForm,
+        ...nextForm,
         categories: finalCategories,
       });
       showToast('success', 'Todas as alterações do site foram publicadas!');
@@ -314,10 +478,16 @@ export default function AdminDashboardModal({
     }
   };
 
-  const handleUpdateOrderStatus = async (orderId: string, status: OrderStatus) => {
+  const handleUpdateOrderStatus = async (order: SavedOrder, status: OrderStatus) => {
     try {
-      await updateOrderStatus(orderId, status);
-      showToast('success', 'Status do pedido atualizado.');
+      await updateOrderStatus(order, status);
+      const feedback =
+        status === 'confirmed'
+          ? 'Pedido aceito e horário reservado!'
+          : status === 'rejected'
+            ? 'Pedido recusado e horário liberado.'
+            : 'Status do pedido atualizado.';
+      showToast('success', feedback);
     } catch {
       showToast('error', 'Erro ao atualizar pedido.');
     }
@@ -421,16 +591,33 @@ export default function AdminDashboardModal({
     [orders]
   );
 
+  const pendingApprovalCount = useMemo(
+    () => orders.filter((o) => o.status === 'sent_whatsapp').length,
+    [orders]
+  );
+
   const openOrdersCount = useMemo(
     () => orders.filter((o) => o.status === 'saved' || o.status === 'sent_whatsapp').length,
     [orders]
   );
 
-  const navItems: { id: AdminTab; label: string; count?: number; icon: typeof LayoutDashboard }[] = [
+  const navItems: {
+    id: AdminTab;
+    label: string;
+    count?: number;
+    alertCount?: number;
+    icon: typeof LayoutDashboard;
+  }[] = [
     { id: 'overview', label: 'Visão Geral', icon: LayoutDashboard },
     { id: 'products', label: 'Kits & Fotos', count: products.length, icon: Package },
     { id: 'store', label: 'Editor do Site', icon: Sliders },
-    { id: 'orders', label: 'Pedidos & Reservas', count: orders.length, icon: ShoppingBag },
+    {
+      id: 'orders',
+      label: 'Pedidos & Reservas',
+      count: orders.length,
+      alertCount: pendingApprovalCount,
+      icon: ShoppingBag,
+    },
     { id: 'reviews', label: 'Depoimentos', count: reviews.length, icon: MessageSquare },
     { id: 'users', label: 'Usuários', count: users.length, icon: Users },
   ];
@@ -488,15 +675,21 @@ export default function AdminDashboardModal({
                       <Icon size={17} />
                       {item.label}
                     </span>
-                    {typeof item.count === 'number' && (
-                      <span
-                        className={`text-xs font-mono tabular-nums ${
-                          active ? 'text-pink-300' : 'text-slate-400'
-                        }`}
-                      >
-                        {item.count}
-                      </span>
-                    )}
+                    <span className="flex items-center gap-1.5">
+                      {item.alertCount && item.alertCount > 0 ? (
+                        <span className="bg-pink-500 text-white text-[10px] font-black px-2 py-0.5 rounded-full tabular-nums">
+                          {item.alertCount} novo{item.alertCount > 1 ? 's' : ''}
+                        </span>
+                      ) : typeof item.count === 'number' ? (
+                        <span
+                          className={`text-xs font-mono tabular-nums ${
+                            active ? 'text-pink-300' : 'text-slate-400'
+                          }`}
+                        >
+                          {item.count}
+                        </span>
+                      ) : null}
+                    </span>
                   </button>
                 );
               })}
@@ -599,6 +792,11 @@ export default function AdminDashboardModal({
                   >
                     <Icon size={14} />
                     <span>{item.label}</span>
+                    {item.alertCount && item.alertCount > 0 ? (
+                      <span className="bg-pink-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full tabular-nums">
+                        {item.alertCount}
+                      </span>
+                    ) : null}
                   </button>
                 );
               })}
@@ -655,6 +853,35 @@ export default function AdminDashboardModal({
                   </div>
                 )}
 
+                {pendingApprovalCount > 0 && activeTab !== 'orders' && (
+                  <div className="p-4 rounded-2xl bg-pink-50 border border-pink-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-9 h-9 rounded-xl bg-pink-500 text-white flex items-center justify-center shrink-0">
+                        <Bell size={18} className="animate-bounce" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-pink-950">
+                          {pendingApprovalCount} pedido{pendingApprovalCount > 1 ? 's' : ''} aguardando
+                          sua verificação e aceitação
+                        </p>
+                        <p className="text-[11px] text-pink-700">
+                          Confira a data, o horário e clique em Aceitar Pedido ou Recusar.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('orders');
+                        setOrderStatusFilter('sent_whatsapp');
+                      }}
+                      className="shrink-0 bg-pink-500 hover:bg-pink-600 text-white px-4 py-2.5 rounded-xl text-xs font-bold transition-colors"
+                    >
+                      Verificar Agora
+                    </button>
+                  </div>
+                )}
+
                 {/* OVERVIEW TAB */}
                 {activeTab === 'overview' && (
                   <div className="space-y-6">
@@ -670,12 +897,12 @@ export default function AdminDashboardModal({
                       </div>
 
                       <div className="bg-white border border-slate-200 rounded-2xl p-5">
-                        <p className="text-xs font-medium text-slate-500">Pedidos em Aberto</p>
+                        <p className="text-xs font-medium text-slate-500">Aguardando Aprovação</p>
                         <p className="text-3xl font-display font-bold text-pink-600 mt-1 tabular-nums">
-                          {openOrdersCount}
+                          {pendingApprovalCount}
                         </p>
                         <p className="text-xs text-slate-400 mt-2 tabular-nums">
-                          {orders.length} reservas registradas no total
+                          {openOrdersCount} em aberto · {orders.length} no total
                         </p>
                       </div>
 
@@ -728,13 +955,26 @@ export default function AdminDashboardModal({
                                   </p>
                                   <p className="text-xs text-slate-500 tabular-nums">
                                     {order.items.length} kit(s) ·{' '}
-                                    {new Date(order.createdAt).toLocaleDateString('pt-BR')}
+                                    {order.eventDate
+                                      ? `Festa: ${order.eventDate}${order.eventTime ? ` às ${order.eventTime}` : ''}`
+                                      : new Date(order.createdAt).toLocaleDateString('pt-BR')}
                                   </p>
                                 </div>
-                                <div className="flex items-center gap-3">
-                                  <span className="text-xs font-medium text-slate-600">
-                                    {ORDER_STATUS_LABELS[order.status]}
-                                  </span>
+                                <div className="flex items-center gap-2.5">
+                                  {order.status === 'sent_whatsapp' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleUpdateOrderStatus(order, 'confirmed')}
+                                      className="inline-flex items-center gap-1 bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 rounded-lg text-[11px] font-bold"
+                                    >
+                                      <CheckCircle2 size={13} />
+                                      Aceitar
+                                    </button>
+                                  ) : (
+                                    <span className="text-xs font-medium text-slate-600">
+                                      {ORDER_STATUS_LABELS[order.status]}
+                                    </span>
+                                  )}
                                   <span className="text-sm font-bold text-slate-900 tabular-nums">
                                     R$ {order.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                                   </span>
@@ -884,7 +1124,7 @@ export default function AdminDashboardModal({
                               />
                             </div>
 
-                            <div className="grid sm:grid-cols-2 gap-4">
+                            <div className="grid sm:grid-cols-3 gap-4">
                               <div>
                                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                                   Preço (R$)
@@ -897,6 +1137,27 @@ export default function AdminDashboardModal({
                                   value={editingProduct.price}
                                   onChange={(e) =>
                                     setEditingProduct({ ...editingProduct, price: Number(e.target.value) })
+                                  }
+                                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-pink-400 tabular-nums"
+                                />
+                              </div>
+
+                              <div>
+                                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                  Qtd. Disponível (Estoque)
+                                </label>
+                                <input
+                                  type="number"
+                                  step="1"
+                                  min="0"
+                                  max="1000"
+                                  required
+                                  value={normalizeProductStock(editingProduct.stock)}
+                                  onChange={(e) =>
+                                    setEditingProduct({
+                                      ...editingProduct,
+                                      stock: Math.max(0, Math.floor(Number(e.target.value) || 0)),
+                                    })
                                   }
                                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-pink-400 tabular-nums"
                                 />
@@ -921,6 +1182,10 @@ export default function AdminDashboardModal({
                                 </select>
                               </div>
                             </div>
+                            <p className="text-[11px] text-slate-500">
+                              O estoque define quantos clientes podem reservar este mesmo kit na mesma
+                              data e horário (ex: coloque 0 para pausar temporariamente).
+                            </p>
 
                             <div>
                               <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -1041,9 +1306,22 @@ export default function AdminDashboardModal({
                                     R$ {product.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                                   </span>
                                 </div>
-                                <h4 className="text-sm font-bold text-slate-900 mt-1 line-clamp-1">
-                                  {product.name}
-                                </h4>
+                                <div className="flex items-center justify-between gap-2 mt-1">
+                                  <h4 className="text-sm font-bold text-slate-900 line-clamp-1">
+                                    {product.name}
+                                  </h4>
+                                  <span
+                                    className={`text-[11px] font-bold shrink-0 tabular-nums ${
+                                      normalizeProductStock(product.stock) === 0
+                                        ? 'text-red-600'
+                                        : 'text-emerald-600'
+                                    }`}
+                                  >
+                                    {normalizeProductStock(product.stock) === 0
+                                      ? 'Esgotado'
+                                      : `${normalizeProductStock(product.stock)} disp.`}
+                                  </span>
+                                </div>
                                 <p className="text-xs text-slate-500 mt-1 line-clamp-2 flex-1">
                                   {product.description}
                                 </p>
@@ -1183,48 +1461,155 @@ export default function AdminDashboardModal({
                           />
                         </div>
 
-                        <div className="flex flex-col sm:flex-row gap-4 items-center bg-slate-50 p-4 rounded-xl border border-slate-200/70">
-                          <img
-                            key={settingsForm.heroImage}
-                            src={getImageUrl(settingsForm.heroImage)}
-                            alt="Foto Principal"
-                            className="w-24 h-24 rounded-xl object-cover border border-slate-200 shrink-0"
-                            referrerPolicy="no-referrer"
-                            onError={(e) => {
-                              const target = e.target as HTMLImageElement;
-                              const attempt = Number(target.dataset.driveAttempt || '0') + 1;
-                              const alt = getGoogleDriveFallbackUrl(settingsForm.heroImage, attempt);
-                              if (alt) {
-                                target.dataset.driveAttempt = String(attempt);
-                                target.src = alt;
-                              }
-                            }}
-                          />
-                          <div className="flex-1 w-full space-y-2">
-                            <label className="block text-xs font-semibold text-slate-600">
-                              Foto Principal da Capa (Google Drive ou envio leve)
+                        <div className="bg-slate-50 p-4 rounded-xl border border-slate-200/70 space-y-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <label className="block text-xs font-bold text-slate-800">
+                                Fotos da Capa Principal ({heroSlidesForm.length} foto{heroSlidesForm.length === 1 ? '' : 's'} no carrossel)
+                              </label>
+                              <p className="text-[11px] text-slate-500">
+                                Cole o link de uma <strong>pasta inteira do Google Drive</strong> ou adicione várias fotos — elas ficam passando automaticamente na tela inicial.
+                              </p>
+                            </div>
+                          </div>
+
+                          {/* Drive Folder Link Input */}
+                          <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-2">
+                            <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
+                              <FolderOpen size={14} className="text-pink-500" />
+                              Link da Pasta do Google Drive (sincronização automática)
                             </label>
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <input
+                                type="text"
+                                value={settingsForm.heroDriveFolderUrl || ''}
+                                onChange={(e) =>
+                                  setSettingsForm({ ...settingsForm, heroDriveFolderUrl: e.target.value })
+                                }
+                                onPaste={(e) => {
+                                  const pasted = e.clipboardData.getData('text').trim();
+                                  if (isGoogleDriveFolderUrl(pasted)) {
+                                    setTimeout(() => void handleFetchHeroDriveFolder(pasted), 80);
+                                  }
+                                }}
+                                placeholder="https://drive.google.com/drive/folders/..."
+                                className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none focus:border-pink-400"
+                              />
+                              <button
+                                type="button"
+                                disabled={isLoadingDriveFolder || !settingsForm.heroDriveFolderUrl?.trim()}
+                                onClick={() => void handleFetchHeroDriveFolder()}
+                                className="shrink-0 flex items-center justify-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-bold disabled:opacity-50"
+                              >
+                                <RefreshCw size={13} className={isLoadingDriveFolder ? 'animate-spin' : ''} />
+                                {isLoadingDriveFolder ? 'Buscando...' : 'Carregar Pasta'}
+                              </button>
+                            </div>
+                            <p className="text-[10px] text-slate-400">
+                              No Google Drive, compartilhe a pasta com Acesso geral: <em>&quot;Qualquer pessoa com o link&quot;</em>. Novas fotos colocadas lá passam automaticamente na capa.
+                            </p>
+                          </div>
+
+                          {/* Individual Link / Multi-File Upload */}
+                          <div className="flex flex-col sm:flex-row gap-2">
                             <input
                               type="text"
-                              value={settingsForm.heroImage}
-                              onChange={(e) => setSettingsForm({ ...settingsForm, heroImage: e.target.value })}
-                              placeholder="Cole o link do Google Drive ou URL..."
-                              className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none"
+                              value={newHeroPhotoUrl}
+                              onChange={(e) => setNewHeroPhotoUrl(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void handleAddHeroUrlOrFolder();
+                                }
+                              }}
+                              placeholder="Ou cole o link de uma foto ou pasta do Drive..."
+                              className="flex-1 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none focus:border-pink-400"
                             />
-                            <label className="inline-flex items-center gap-1.5 bg-white hover:bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer">
+                            <button
+                              type="button"
+                              onClick={() => void handleAddHeroUrlOrFolder()}
+                              disabled={!newHeroPhotoUrl.trim() || isLoadingDriveFolder}
+                              className="bg-pink-500 hover:bg-pink-600 text-white px-4 py-2 rounded-xl text-xs font-bold disabled:opacity-50"
+                            >
+                              Adicionar Link
+                            </button>
+                            <label className="inline-flex items-center justify-center gap-1.5 bg-white hover:bg-slate-100 border border-slate-200 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer">
                               <Upload size={13} />
-                              {isUploadingImage ? 'Enviando...' : 'Subir Nova Foto'}
+                              {isUploadingImage ? 'Comprimindo...' : 'Subir Fotos'}
                               <input
                                 type="file"
                                 accept="image/*"
+                                multiple
+                                disabled={isUploadingImage}
                                 className="hidden"
                                 onChange={(e) => {
-                                  const file = e.target.files?.[0];
-                                  if (file) void handleHeroImageUpload(file);
+                                  if (e.target.files) void handleHeroImagesUpload(e.target.files);
+                                  e.target.value = '';
                                 }}
                               />
                             </label>
                           </div>
+
+                          {/* Thumbnails Strip */}
+                          {heroSlidesForm.length > 0 && (
+                            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2.5">
+                              {heroSlidesForm.map((imgUrl, idx) => (
+                                <div
+                                  key={`${idx}-${imgUrl}`}
+                                  className="relative group aspect-square rounded-xl overflow-hidden bg-white border border-slate-200"
+                                >
+                                  <img
+                                    src={getImageUrl(imgUrl)}
+                                    alt={`Capa ${idx + 1}`}
+                                    className="w-full h-full object-cover"
+                                    referrerPolicy="no-referrer"
+                                    onError={(e) => {
+                                      const target = e.target as HTMLImageElement;
+                                      const attempt = Number(target.dataset.driveAttempt || '0') + 1;
+                                      const alt = getGoogleDriveFallbackUrl(imgUrl, attempt);
+                                      if (alt) {
+                                        target.dataset.driveAttempt = String(attempt);
+                                        target.src = alt;
+                                      }
+                                    }}
+                                  />
+                                  <span className="absolute top-1 left-1 bg-black/70 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-md tabular-nums">
+                                    #{idx + 1}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveHeroSlide(idx)}
+                                    aria-label="Remover foto da capa"
+                                    className="absolute top-1 right-1 w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center opacity-90 hover:opacity-100"
+                                  >
+                                    <X size={11} />
+                                  </button>
+                                  {heroSlidesForm.length > 1 && (
+                                    <div className="absolute inset-x-1 bottom-1 flex justify-between opacity-0 group-hover:opacity-100 transition-opacity">
+                                      <button
+                                        type="button"
+                                        disabled={idx === 0}
+                                        onClick={() => handleMoveHeroSlide(idx, -1)}
+                                        aria-label="Mover para esquerda"
+                                        className="w-5 h-5 rounded-md bg-white/90 text-slate-900 flex items-center justify-center disabled:opacity-30"
+                                      >
+                                        <ChevronLeft size={12} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={idx === heroSlidesForm.length - 1}
+                                        onClick={() => handleMoveHeroSlide(idx, 1)}
+                                        aria-label="Mover para direita"
+                                        className="w-5 h-5 rounded-md bg-white/90 text-slate-900 flex items-center justify-center disabled:opacity-30"
+                                      >
+                                        <ChevronRight size={12} />
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
 
                         <div className="grid sm:grid-cols-3 gap-3">
@@ -1471,10 +1856,11 @@ export default function AdminDashboardModal({
                       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                         {[
                           { id: 'all', label: 'Todos' },
+                          { id: 'sent_whatsapp', label: `Aguardando (${pendingApprovalCount})` },
+                          { id: 'confirmed', label: 'Aceitos' },
                           { id: 'saved', label: 'Salvos' },
-                          { id: 'sent_whatsapp', label: 'WhatsApp' },
-                          { id: 'confirmed', label: 'Confirmados' },
                           { id: 'completed', label: 'Concluídos' },
+                          { id: 'rejected', label: 'Recusados' },
                         ].map((st) => (
                           <button
                             key={st.id}
@@ -1501,27 +1887,85 @@ export default function AdminDashboardModal({
                       <div className="grid gap-4">
                         {filteredAdminOrders.map((order) => {
                           const phoneDigits = sanitizePhoneDigits(order.customerPhone);
+                          const isPendingApproval = order.status === 'sent_whatsapp';
+                          const whatsappReplyText = encodeURIComponent(
+                            order.status === 'confirmed'
+                              ? `Olá ${order.customerName}! Sua reserva na ${storeSettings.storeName}${order.eventDate ? ` para o dia ${order.eventDate}${order.eventTime ? ` às ${order.eventTime}` : ''}` : ''} foi ACEITA! Estamos te esperando!`
+                              : `Olá ${order.customerName}! Recebemos seu pedido na ${storeSettings.storeName}${order.eventDate ? ` para o dia ${order.eventDate}${order.eventTime ? ` às ${order.eventTime}` : ''}` : ''}.`
+                          );
                           return (
                             <div
                               key={order.id}
-                              className="p-5 bg-white rounded-2xl border border-slate-200 space-y-3"
+                              className={`p-5 bg-white rounded-2xl border space-y-3 ${
+                                isPendingApproval
+                                  ? 'border-pink-300 ring-2 ring-pink-100'
+                                  : 'border-slate-200'
+                              }`}
                             >
                               <div className="flex flex-wrap justify-between items-start gap-3">
                                 <div>
-                                  <p className="text-sm font-bold text-slate-900">{order.customerName}</p>
-                                  <p className="text-xs text-slate-500">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <p className="text-sm font-bold text-slate-900">{order.customerName}</p>
+                                    {isPendingApproval && (
+                                      <span className="text-[10px] font-black uppercase tracking-wider bg-pink-500 text-white px-2.5 py-0.5 rounded-full">
+                                        Verificar &amp; Aceitar
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-xs text-slate-500 mt-0.5">
                                     {order.customerEmail}
                                     {order.customerPhone ? ` · WhatsApp: ${order.customerPhone}` : ''}
                                   </p>
-                                  <p className="text-xs text-slate-400 mt-0.5 tabular-nums">
-                                    Salvo em {new Date(order.createdAt).toLocaleString('pt-BR')}
-                                    {order.eventDate ? ` · Data da festa: ${order.eventDate}` : ''}
-                                  </p>
+                                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 mt-1 tabular-nums">
+                                    <span>Salvo em {new Date(order.createdAt).toLocaleString('pt-BR')}</span>
+                                    {order.eventDate && (
+                                      <span className="inline-flex items-center gap-1 font-semibold text-slate-800">
+                                        <Calendar size={12} className="text-pink-500" />
+                                        Data: {order.eventDate}
+                                      </span>
+                                    )}
+                                    {order.eventTime && (
+                                      <span className="inline-flex items-center gap-1 font-semibold text-slate-800">
+                                        <Clock size={12} className="text-pink-500" />
+                                        Horário: {order.eventTime}
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {(order.status === 'sent_whatsapp' || order.status === 'saved') && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleUpdateOrderStatus(order, 'confirmed')}
+                                        className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors"
+                                      >
+                                        <CheckCircle2 size={14} />
+                                        Aceitar Pedido
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleUpdateOrderStatus(order, 'rejected')}
+                                        className="inline-flex items-center gap-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors"
+                                      >
+                                        <XCircle size={14} />
+                                        Recusar
+                                      </button>
+                                    </>
+                                  )}
+                                  {order.status === 'confirmed' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleUpdateOrderStatus(order, 'completed')}
+                                      className="inline-flex items-center gap-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors"
+                                    >
+                                      <Check size={14} />
+                                      Concluir &amp; Liberar Kit
+                                    </button>
+                                  )}
                                   {phoneDigits && (
                                     <a
-                                      href={`https://wa.me/${phoneDigits}`}
+                                      href={`https://wa.me/${phoneDigits}?text=${whatsappReplyText}`}
                                       target="_blank"
                                       rel="noopener noreferrer"
                                       className="inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 px-3 py-1.5 rounded-xl text-xs font-bold"
@@ -1533,7 +1977,7 @@ export default function AdminDashboardModal({
                                   <select
                                     value={order.status}
                                     onChange={(e) =>
-                                      void handleUpdateOrderStatus(order.id, e.target.value as OrderStatus)
+                                      void handleUpdateOrderStatus(order, e.target.value as OrderStatus)
                                     }
                                     className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 outline-none"
                                   >

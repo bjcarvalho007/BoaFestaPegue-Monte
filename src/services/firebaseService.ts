@@ -56,11 +56,12 @@ import {
   UserProfile,
   UserRole,
   OrderStatus,
+  AvailabilitySlot,
 } from '../types';
 import { CONTACT_EMAIL, WHATSAPP_NUMBER } from '../constants';
 import { CATEGORIES } from '../data/mockData';
 import { sanitizeExternalUrl, sanitizeMailtoEmail } from '../utils/security';
-import { normalizeImageForStorage } from '../utils/image';
+import { normalizeImageForStorage, isGoogleDriveFolderUrl } from '../utils/image';
 
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   storeName: 'BOA FESTA',
@@ -486,6 +487,13 @@ export function subscribeToProducts(
   );
 }
 
+export function normalizeProductStock(stock?: number): number {
+  if (stock === undefined || stock === null || Number.isNaN(Number(stock))) {
+    return 1;
+  }
+  return Math.min(1000, Math.max(0, Math.floor(Number(stock))));
+}
+
 export async function saveProduct(product: Product): Promise<void> {
   const safeImage = normalizeImageForStorage(product.image).slice(0, 400000);
   await setDoc(doc(db, 'products', product.id), {
@@ -493,6 +501,7 @@ export async function saveProduct(product: Product): Promise<void> {
     name: product.name.trim().slice(0, 160),
     description: product.description.trim().slice(0, 1000),
     price: Math.max(0, Number(product.price) || 0),
+    stock: normalizeProductStock(product.stock),
     category: product.category.trim().slice(0, 80) || 'Festa',
     image: safeImage,
     updatedAt: new Date().toISOString(),
@@ -512,6 +521,7 @@ export async function seedInitialProducts(products: Product[]): Promise<void> {
       name: product.name.trim().slice(0, 160),
       description: product.description.trim().slice(0, 1000),
       price: Math.max(0, Number(product.price) || 0),
+      stock: normalizeProductStock(product.stock),
       category: product.category.trim().slice(0, 80) || 'Festa',
       image: normalizeImageForStorage(product.image).slice(0, 400000),
       updatedAt: now,
@@ -543,10 +553,92 @@ export function subscribeToStoreSettings(
   );
 }
 
+export async function fetchDriveFolderPhotos(
+  folderUrl: string
+): Promise<{ ok: boolean; images: string[]; error?: string }> {
+  const trimmed = folderUrl.trim();
+  if (!trimmed) {
+    return { ok: false, images: [], error: 'Informe o link da pasta do Google Drive.' };
+  }
+
+  try {
+    const response = await fetch(`/api/drive-folder?folder=${encodeURIComponent(trimmed)}`);
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return {
+        ok: false,
+        images: [],
+        error: 'Serviço de leitura de pasta indisponível no momento.',
+      };
+    }
+    const data = (await response.json()) as {
+      ok?: boolean;
+      images?: Array<{ url?: string }>;
+      error?: string;
+    };
+    if (!data.ok || !Array.isArray(data.images) || data.images.length === 0) {
+      return {
+        ok: false,
+        images: [],
+        error: data.error || 'Nenhuma foto encontrada nesta pasta do Google Drive.',
+      };
+    }
+    const urls = data.images
+      .map((item) => normalizeImageForStorage(item.url))
+      .filter(Boolean)
+      .slice(0, 30);
+    return { ok: urls.length > 0, images: urls };
+  } catch {
+    return {
+      ok: false,
+      images: [],
+      error: 'Não foi possível conectar ao serviço de leitura do Google Drive.',
+    };
+  }
+}
+
 export async function saveStoreSettings(settings: StoreSettings): Promise<void> {
   const safeInstagram = sanitizeExternalUrl(settings.instagramUrl, DEFAULT_STORE_SETTINGS.instagramUrl);
   const safeEmail = sanitizeMailtoEmail(settings.contactEmail) || DEFAULT_STORE_SETTINGS.contactEmail;
-  const safeHeroImage = normalizeImageForStorage(settings.heroImage || DEFAULT_STORE_SETTINGS.heroImage).slice(0, 400000);
+
+  const rawHeroInput = (settings.heroImage || '').trim();
+  const folderFromHeroInput = isGoogleDriveFolderUrl(rawHeroInput) ? rawHeroInput : '';
+  const safeDriveFolderUrl = (settings.heroDriveFolderUrl || folderFromHeroInput || '')
+    .trim()
+    .slice(0, 500);
+
+  const rawList = Array.isArray(settings.heroImages) ? settings.heroImages : [];
+  const candidateImages = [
+    ...rawList,
+    ...(!folderFromHeroInput && rawHeroInput ? [rawHeroInput] : []),
+  ];
+
+  const dedupedHeroImages: string[] = [];
+  const seenImages = new Set<string>();
+  let totalPayloadBytes = 0;
+
+  for (const item of candidateImages) {
+    if (!item || isGoogleDriveFolderUrl(item)) continue;
+    const normalized = normalizeImageForStorage(item).slice(0, 400000);
+    if (!normalized || seenImages.has(normalized)) continue;
+    // Keep total Firestore store doc comfortably below 1MB limit
+    if (totalPayloadBytes + normalized.length > 720000) continue;
+    seenImages.add(normalized);
+    dedupedHeroImages.push(normalized);
+    totalPayloadBytes += normalized.length;
+    if (dedupedHeroImages.length >= 30) break;
+  }
+
+  const safeHeroImage =
+    (!folderFromHeroInput && rawHeroInput
+      ? normalizeImageForStorage(rawHeroInput).slice(0, 400000)
+      : '') ||
+    dedupedHeroImages[0] ||
+    DEFAULT_STORE_SETTINGS.heroImage;
+
+  const finalHeroImages =
+    dedupedHeroImages.length > 0 ? dedupedHeroImages : [safeHeroImage];
+
   const safeCategories = (settings.categories || ['Todos']).filter(Boolean).slice(0, 20);
   const safeSteps = (settings.howItWorksSteps || DEFAULT_STORE_SETTINGS.howItWorksSteps || [])
     .slice(0, 8)
@@ -565,6 +657,8 @@ export async function saveStoreSettings(settings: StoreSettings): Promise<void> 
     heroTitleHighlight: (settings.heroTitleHighlight || '').trim().slice(0, 80),
     heroDescription: (settings.heroDescription || '').trim().slice(0, 500),
     heroImage: safeHeroImage,
+    heroImages: finalHeroImages,
+    heroDriveFolderUrl: safeDriveFolderUrl,
     heroStatsNumber: (settings.heroStatsNumber || '').trim().slice(0, 20),
     heroStatsTitle: (settings.heroStatsTitle || '').trim().slice(0, 60),
     heroStatsSubtitle: (settings.heroStatsSubtitle || '').trim().slice(0, 120),
@@ -639,11 +733,90 @@ export async function deleteReviewFromFirestore(reviewId: string): Promise<void>
   await deleteDoc(doc(db, 'reviews', reviewId));
 }
 
+function parseTimeToMinutes(timeStr?: string): number | null {
+  if (!timeStr) return null;
+  const match = timeStr.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+export function getReservedQuantityForSlot(
+  slots: AvailabilitySlot[],
+  productId: string,
+  eventDate?: string,
+  eventTime?: string,
+  excludeSlotId?: string
+): number {
+  const cleanDate = (eventDate || '').trim();
+  if (!cleanDate) return 0;
+
+  const targetMins = parseTimeToMinutes(eventTime);
+  let reserved = 0;
+
+  for (const slot of slots) {
+    if (excludeSlotId && slot.id === excludeSlotId) continue;
+    if (slot.status !== 'sent_whatsapp' && slot.status !== 'confirmed') continue;
+    if ((slot.eventDate || '').trim() !== cleanDate) continue;
+
+    const slotMins = parseTimeToMinutes(slot.eventTime);
+    const timeOverlaps =
+      targetMins === null ||
+      slotMins === null ||
+      Math.abs(slotMins - targetMins) < 240;
+
+    if (!timeOverlaps) continue;
+
+    for (const item of slot.items || []) {
+      if (item.id === productId) {
+        reserved += Math.max(0, Number(item.quantity) || 0);
+      }
+    }
+  }
+
+  return reserved;
+}
+
+export function subscribeToAvailability(
+  onData: (slots: AvailabilitySlot[]) => void,
+  onPermissionDenied?: (detail?: string) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'availability'),
+    where('status', 'in', ['sent_whatsapp', 'confirmed']),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const slots: AvailabilitySlot[] = snapshot.docs.map((d) => ({
+        ...(d.data() as Omit<AvailabilitySlot, 'id'>),
+        id: d.id,
+      }));
+      onData(slots);
+    },
+    (error) => {
+      if (isPermissionDeniedError(error)) {
+        onPermissionDenied?.('availability (verificar datas disponíveis)');
+        return;
+      }
+      console.warn(
+        'Availability listener warning:',
+        buildFirestoreErrorInfo(error, OperationType.LIST, 'availability')
+      );
+    }
+  );
+}
+
 export async function saveOrder(
   order: Omit<SavedOrder, 'id' | 'createdAt'>,
   onPermissionDenied?: (detail?: string) => void
 ): Promise<string> {
   const createdAt = new Date().toISOString();
+  const cleanEventDate = order.eventDate?.trim().slice(0, 40) || '';
+  const cleanEventTime = order.eventTime?.trim().slice(0, 20) || '';
   const payload = {
     userId: order.userId,
     customerName: order.customerName.slice(0, 120),
@@ -651,7 +824,8 @@ export async function saveOrder(
     ...(order.customerPhone ? { customerPhone: order.customerPhone.slice(0, 30) } : {}),
     items: order.items.slice(0, 50),
     total: Number(order.total) || 0,
-    ...(order.eventDate ? { eventDate: order.eventDate.slice(0, 40) } : {}),
+    ...(cleanEventDate ? { eventDate: cleanEventDate } : {}),
+    ...(cleanEventTime ? { eventTime: cleanEventTime } : {}),
     ...(order.notes ? { notes: order.notes.slice(0, 500) } : {}),
     status: order.status,
     createdAt,
@@ -659,6 +833,24 @@ export async function saveOrder(
 
   try {
     const docRef = await addDoc(collection(db, 'orders'), payload);
+
+    if (cleanEventDate && order.status !== 'saved') {
+      const slotPayload = {
+        userId: order.userId,
+        eventDate: cleanEventDate,
+        ...(cleanEventTime ? { eventTime: cleanEventTime } : {}),
+        items: order.items.slice(0, 50).map((item) => ({
+          id: item.id,
+          quantity: Math.max(1, Number(item.quantity) || 1),
+        })),
+        status: order.status,
+        createdAt,
+      };
+      await setDoc(doc(db, 'availability', docRef.id), slotPayload).catch(() => {
+        // Ignore if availability rules are still pending publication
+      });
+    }
+
     return docRef.id;
   } catch (error) {
     if (isPermissionDeniedError(error)) {
@@ -742,6 +934,7 @@ export async function testFirestoreAdminAccess(): Promise<{ ok: boolean; errors:
     { label: 'reviews', run: () => getDocs(query(collection(db, 'reviews'), limit(1))) },
     { label: 'users', run: () => getDocs(query(collection(db, 'users'), limit(1))) },
     { label: 'orders', run: () => getDocs(query(collection(db, 'orders'), limit(1))) },
+    { label: 'availability', run: () => getDocs(query(collection(db, 'availability'), limit(1))) },
   ];
 
   for (const check of checks) {
@@ -756,8 +949,33 @@ export async function testFirestoreAdminAccess(): Promise<{ ok: boolean; errors:
   return { ok: errors.length === 0, errors };
 }
 
-export async function updateOrderStatus(orderId: string, status: OrderStatus): Promise<void> {
-  await updateDoc(doc(db, 'orders', orderId), { status });
+export async function updateOrderStatus(order: SavedOrder, status: OrderStatus): Promise<void> {
+  await updateDoc(doc(db, 'orders', order.id), { status });
+
+  if (order.eventDate) {
+    const slotRef = doc(db, 'availability', order.id);
+    if (status === 'sent_whatsapp' || status === 'confirmed') {
+      await setDoc(slotRef, {
+        userId: order.userId,
+        eventDate: order.eventDate,
+        ...(order.eventTime ? { eventTime: order.eventTime } : {}),
+        items: order.items.slice(0, 50).map((item) => ({
+          id: item.id,
+          quantity: Math.max(1, Number(item.quantity) || 1),
+        })),
+        status,
+        createdAt: order.createdAt,
+      }).catch(() => {
+        // Ignore availability mirror errors
+      });
+    } else {
+      await updateDoc(slotRef, { status }).catch(async () => {
+        await deleteDoc(slotRef).catch(() => {
+          // Ignore cleanup errors
+        });
+      });
+    }
+  }
 }
 
 export async function deleteOrder(orderId: string, userId?: string): Promise<void> {
@@ -767,6 +985,9 @@ export async function deleteOrder(orderId: string, userId?: string): Promise<voi
     return;
   }
   await deleteDoc(doc(db, 'orders', orderId));
+  await deleteDoc(doc(db, 'availability', orderId)).catch(() => {
+    // Ignore if availability doc does not exist
+  });
 }
 
 export async function saveUserCart(userId: string, items: CartItem[]): Promise<void> {

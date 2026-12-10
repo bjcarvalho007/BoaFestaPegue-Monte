@@ -5,12 +5,38 @@
 
 const SAFE_DATA_IMAGE_REGEX = /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
 
+export function extractGoogleDriveFolderId(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'drive.google.com' || host === 'docs.google.com') {
+      const folderMatch = parsed.pathname.match(/\/(?:drive\/(?:u\/\d+\/)?)?folders\/([a-zA-Z0-9_-]{10,80})/);
+      if (folderMatch?.[1]) return folderMatch[1];
+
+      const embeddedId = parsed.pathname.includes('embeddedfolderview')
+        ? parsed.searchParams.get('id')
+        : null;
+      if (embeddedId && /^[a-zA-Z0-9_-]{10,80}$/.test(embeddedId)) return embeddedId;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function isGoogleDriveFolderUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false;
+  return extractGoogleDriveFolderId(rawUrl) !== null;
+}
+
 export function extractGoogleDriveFileId(rawUrl: string): string | null {
   try {
     const parsed = new URL(rawUrl);
     const host = parsed.hostname.toLowerCase();
 
     if (host === 'drive.google.com' || host === 'docs.google.com') {
+      if (extractGoogleDriveFolderId(rawUrl)) return null;
+
       const fileMatch = parsed.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/);
       if (fileMatch?.[1]) return fileMatch[1];
 

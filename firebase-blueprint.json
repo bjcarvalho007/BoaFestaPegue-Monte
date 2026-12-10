@@ -28,6 +28,7 @@
         "price": { "type": "number" },
         "category": { "type": "string", "maxLength": 80 },
         "image": { "type": "string", "maxLength": 400000 },
+        "stock": { "type": "number" },
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "name", "description", "price", "category", "image"]
@@ -45,6 +46,8 @@
         "heroTitleHighlight": { "type": "string", "maxLength": 60 },
         "heroDescription": { "type": "string", "maxLength": 500 },
         "heroImage": { "type": "string", "maxLength": 400000 },
+        "heroImages": { "type": "array" },
+        "heroDriveFolderUrl": { "type": "string", "maxLength": 500 },
         "heroStatsNumber": { "type": "string", "maxLength": 20 },
         "heroStatsTitle": { "type": "string", "maxLength": 60 },
         "heroStatsSubtitle": { "type": "string", "maxLength": 120 },
@@ -75,11 +78,26 @@
         "items": { "type": "array" },
         "total": { "type": "number" },
         "eventDate": { "type": "string", "maxLength": 40 },
+        "eventTime": { "type": "string", "maxLength": 20 },
         "notes": { "type": "string", "maxLength": 500 },
-        "status": { "type": "string", "enum": ["saved", "sent_whatsapp", "confirmed", "completed"] },
+        "status": { "type": "string", "enum": ["saved", "sent_whatsapp", "confirmed", "completed", "rejected"] },
         "createdAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["userId", "customerName", "customerEmail", "items", "total", "status", "createdAt"]
+    },
+    "AvailabilitySlot": {
+      "title": "AvailabilitySlot",
+      "description": "Espelho público sem dados pessoais para evitar conflitos de reserva na mesma data e hora",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "eventDate": { "type": "string", "maxLength": 40 },
+        "eventTime": { "type": "string", "maxLength": 20 },
+        "items": { "type": "array" },
+        "status": { "type": "string", "enum": ["saved", "sent_whatsapp", "confirmed", "completed", "rejected"] },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["userId", "eventDate", "items", "status", "createdAt"]
     },
     "SavedCart": {
       "title": "SavedCart",
@@ -122,6 +140,10 @@
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/SavedOrder" },
       "description": "Compras e reservas salvas dos clientes"
+    },
+    "/availability/{slotId}": {
+      "schema": { "$ref": "#/entities/AvailabilitySlot" },
+      "description": "Agenda pública sem dados pessoais para checagem de disponibilidade"
     },
     "/carts/{userId}": {
       "schema": { "$ref": "#/entities/SavedCart" },

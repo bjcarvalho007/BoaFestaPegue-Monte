@@ -8,6 +8,7 @@ import { motion } from 'motion/react';
 import { useState } from 'react';
 import { Product } from '../types';
 import { getImageUrl, getGoogleDriveFallbackUrl } from '../utils/image';
+import { normalizeProductStock } from '../services/firebaseService';
 
 interface ProductCardProps {
   product: Product;
@@ -25,10 +26,13 @@ export default function ProductCard({
   isAdmin,
   onEditClick,
 }: ProductCardProps) {
+  const maxStock = normalizeProductStock(product.stock);
   const [quantity, setQuantity] = useState(1);
+  const effectiveQuantity = maxStock === 0 ? 0 : Math.min(quantity, maxStock);
 
   const adjustQuantity = (amount: number) => {
-    setQuantity((prev) => Math.max(1, prev + amount));
+    if (maxStock <= 0) return;
+    setQuantity((prev) => Math.min(maxStock, Math.max(1, prev + amount)));
   };
 
   return (
@@ -48,7 +52,9 @@ export default function ProductCard({
           src={getImageUrl(product.image)}
           alt={product.name}
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover/img:scale-110"
+          className={`w-full h-full object-cover transition-transform duration-700 ease-out group-hover/img:scale-110 ${
+            maxStock === 0 ? 'opacity-60 grayscale-[40%]' : ''
+          }`}
           onError={(e) => {
             const target = e.target as HTMLImageElement;
             const driveAttempt = Number(target.dataset.driveAttempt || '0') + 1;
@@ -108,8 +114,23 @@ export default function ProductCard({
             R$ {product.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
           </span>
         </div>
-        <p className="text-[10px] md:text-sm text-gray-500 mb-6 line-clamp-2">
+        <p className="text-[10px] md:text-sm text-gray-500 mb-3 line-clamp-2">
           {product.description}
+        </p>
+        <p
+          className={`text-[10px] md:text-xs font-bold mb-5 tabular-nums ${
+            maxStock === 0
+              ? 'text-red-500'
+              : maxStock === 1
+                ? 'text-pink-600'
+                : 'text-emerald-600'
+          }`}
+        >
+          {maxStock === 0
+            ? 'Indisponível no momento'
+            : maxStock === 1
+              ? '1 unidade disponível'
+              : `${maxStock} unidades disponíveis`}
         </p>
 
         <div className="mt-auto space-y-3 md:space-y-4">
@@ -118,15 +139,19 @@ export default function ProductCard({
             <div className="flex items-center gap-2 md:gap-3">
               <button
                 onClick={() => adjustQuantity(-1)}
-                className="w-6 h-6 md:w-8 md:h-8 rounded-lg bg-white border border-gray-200 flex items-center justify-center text-gray-600 hover:bg-gray-100 transition-colors"
+                disabled={maxStock === 0 || effectiveQuantity <= 1}
+                className="w-6 h-6 md:w-8 md:h-8 rounded-lg bg-white border border-gray-200 flex items-center justify-center text-gray-600 hover:bg-gray-100 transition-colors disabled:opacity-40"
                 aria-label="Diminuir quantidade"
               >
                 <Minus size={10} />
               </button>
-              <span className="text-[10px] md:text-sm font-bold w-4 text-center">{quantity}</span>
+              <span className="text-[10px] md:text-sm font-bold w-4 text-center tabular-nums">
+                {effectiveQuantity}
+              </span>
               <button
                 onClick={() => adjustQuantity(1)}
-                className="w-6 h-6 md:w-8 md:h-8 rounded-lg bg-white border border-gray-200 flex items-center justify-center text-gray-600 hover:bg-gray-100 transition-colors"
+                disabled={maxStock === 0 || effectiveQuantity >= maxStock}
+                className="w-6 h-6 md:w-8 md:h-8 rounded-lg bg-white border border-gray-200 flex items-center justify-center text-gray-600 hover:bg-gray-100 transition-colors disabled:opacity-40"
                 aria-label="Aumentar quantidade"
               >
                 <Plus size={10} />
@@ -135,13 +160,18 @@ export default function ProductCard({
           </div>
 
           <motion.button
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.98 }}
-            onClick={() => onAddToCart(product, quantity)}
-            className="w-full bg-black text-white py-3 md:py-3 rounded-xl md:rounded-2xl font-black uppercase tracking-widest text-[8px] md:text-[10px] flex items-center justify-center gap-2 md:gap-3 hover:bg-gray-800 transition-colors shadow-lg shadow-gray-200"
+            whileHover={maxStock > 0 ? { scale: 1.02 } : undefined}
+            whileTap={maxStock > 0 ? { scale: 0.98 } : undefined}
+            disabled={maxStock === 0}
+            onClick={() => maxStock > 0 && onAddToCart(product, effectiveQuantity)}
+            className={`w-full py-3 md:py-3 rounded-xl md:rounded-2xl font-black uppercase tracking-widest text-[8px] md:text-[10px] flex items-center justify-center gap-2 md:gap-3 transition-colors shadow-lg ${
+              maxStock === 0
+                ? 'bg-gray-200 text-gray-500 cursor-not-allowed shadow-none'
+                : 'bg-black text-white hover:bg-gray-800 shadow-gray-200'
+            }`}
           >
             <ShoppingCart size={14} />
-            ADICIONAR AO CARRINHO
+            {maxStock === 0 ? 'INDISPONÍVEL' : 'ADICIONAR AO CARRINHO'}
           </motion.button>
         </div>
       </div>

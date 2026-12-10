@@ -10,6 +10,7 @@ export interface Product {
   price: number;
   category: string;
   image: string;
+  stock?: number;
   updatedAt?: string;
 }
 
@@ -41,6 +42,8 @@ export interface StoreSettings {
   heroTitleHighlight: string;
   heroDescription: string;
   heroImage: string;
+  heroImages?: string[];
+  heroDriveFolderUrl?: string;
   heroStatsNumber?: string;
   heroStatsTitle?: string;
   heroStatsSubtitle?: string;
@@ -58,7 +61,7 @@ export interface StoreSettings {
   categories: string[];
 }
 
-export type OrderStatus = 'saved' | 'sent_whatsapp' | 'confirmed' | 'completed';
+export type OrderStatus = 'saved' | 'sent_whatsapp' | 'confirmed' | 'completed' | 'rejected';
 
 export interface SavedOrder {
   id: string;
@@ -69,7 +72,23 @@ export interface SavedOrder {
   items: CartItem[];
   total: number;
   eventDate?: string;
+  eventTime?: string;
   notes?: string;
+  status: OrderStatus;
+  createdAt: string;
+}
+
+export interface AvailabilityItem {
+  id: string;
+  quantity: number;
+}
+
+export interface AvailabilitySlot {
+  id: string;
+  userId: string;
+  eventDate: string;
+  eventTime?: string;
+  items: AvailabilityItem[];
   status: OrderStatus;
   createdAt: string;
 }
