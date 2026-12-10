@@ -4,59 +4,104 @@
  */
 
 import { useState } from 'react';
-import { ShoppingCart, Search, Menu, Instagram, X, Mail } from 'lucide-react';
+import {
+  ShoppingCart,
+  Search,
+  Menu,
+  Instagram,
+  X,
+  Mail,
+  User as UserIcon,
+  LogOut,
+  History,
+  Settings,
+  LogIn,
+} from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { CONTACT_EMAIL } from '../constants';
+import { UserProfile } from '../types';
 
 interface NavbarProps {
+  storeName: string;
+  storeSubtitle: string;
+  contactEmail: string;
+  instagramUrl: string;
   cartCount: number;
   onCartClick: () => void;
   onSearch: (query: string) => void;
+  userProfile: UserProfile | null;
+  onOpenAuth: () => void;
+  onOpenOrders: () => void;
+  onOpenAdmin: () => void;
+  onLogout: () => void;
 }
 
-export default function Navbar({ cartCount, onCartClick, onSearch }: NavbarProps) {
+export default function Navbar({
+  storeName,
+  storeSubtitle,
+  contactEmail,
+  instagramUrl,
+  cartCount,
+  onCartClick,
+  onSearch,
+  userProfile,
+  onOpenAuth,
+  onOpenOrders,
+  onOpenAdmin,
+  onLogout,
+}: NavbarProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
+
+  const isAdmin = userProfile?.role === 'admin';
 
   return (
     <header className="sticky top-0 z-50 w-full font-sans">
-      <nav className="bg-white/95 backdrop-blur-xl border-b border-gray-100 py-5 px-6 md:px-12 flex items-center justify-between shadow-sm">
-        <div className="flex items-center gap-4 flex-1">
-          <button 
+      <nav className="bg-white/95 backdrop-blur-xl border-b border-gray-100 py-4 md:py-5 px-4 sm:px-6 md:px-12 flex items-center justify-between shadow-sm">
+        <div className="flex items-center gap-3 flex-1">
+          <button
             onClick={() => setIsMenuOpen(!isMenuOpen)}
             className="lg:hidden p-2 hover:bg-gray-100 rounded-full transition-colors active:scale-95"
+            aria-label="Abrir menu"
           >
             <Menu size={22} />
           </button>
-          
-          <div className="hidden lg:flex items-center gap-8">
-            <a href="#catalogo" className="text-xs font-bold uppercase tracking-widest hover:text-pink-500 transition-colors">Temas</a>
-            <a href="#como-funciona" className="text-xs font-bold uppercase tracking-widest hover:text-pink-500 transition-colors">Como Funciona</a>
-            <a href="#contato" className="text-xs font-bold uppercase tracking-widest hover:text-pink-500 transition-colors">Contato</a>
+
+          <div className="hidden lg:flex items-center gap-7">
+            <a href="#catalogo" className="text-xs font-bold uppercase tracking-widest hover:text-pink-500 transition-colors">
+              Temas
+            </a>
+            <a href="#como-funciona" className="text-xs font-bold uppercase tracking-widest hover:text-pink-500 transition-colors">
+              Como Funciona
+            </a>
+            <a href="#contato" className="text-xs font-bold uppercase tracking-widest hover:text-pink-500 transition-colors">
+              Contato
+            </a>
           </div>
         </div>
 
         <div className="flex flex-col items-center flex-1">
           <span className="text-base sm:text-2xl md:text-3xl font-display font-black tracking-tighter text-gray-900 cursor-pointer uppercase leading-none text-center">
-            BOA FESTA
+            {storeName}
           </span>
-          <span className="text-[6px] md:text-[10px] font-black tracking-[0.4em] text-pink-500 uppercase mt-0.5 md:mt-2 text-center">Pegue & Monte</span>
+          <span className="text-[6px] md:text-[10px] font-black tracking-[0.4em] text-pink-500 uppercase mt-0.5 md:mt-2 text-center">
+            {storeSubtitle}
+          </span>
         </div>
 
-        <div className="flex items-center gap-2 md:gap-6 flex-1 justify-end">
-          {/* Desktop Search */}
-          <div className="hidden md:flex items-center bg-gray-50 rounded-full px-5 py-2.5 border border-gray-100 focus-within:border-pink-200 transition-all">
+        <div className="flex items-center gap-2 md:gap-4 flex-1 justify-end">
+          <div className="hidden xl:flex items-center bg-gray-50 rounded-full px-4 py-2.5 border border-gray-100 focus-within:border-pink-200 transition-all">
             <Search className="text-gray-400" size={16} />
             <input
               type="text"
               placeholder="Buscar tema..."
-              className="bg-transparent border-none text-xs ml-3 outline-none w-32 lg:w-48"
+              className="bg-transparent border-none text-xs ml-2.5 outline-none w-32 2xl:w-44"
               onChange={(e) => onSearch(e.target.value)}
             />
           </div>
 
-          <div className="flex items-center gap-2 md:gap-4">
+          <div className="flex items-center gap-2 md:gap-3">
             <button
-              className="md:hidden p-2 text-gray-600 hover:bg-gray-100 rounded-full transition-colors"
+              className="xl:hidden p-2 text-gray-600 hover:bg-gray-100 rounded-full transition-colors"
               onClick={() => {
                 const query = prompt('Buscar tema:');
                 if (query !== null) onSearch(query);
@@ -65,17 +110,118 @@ export default function Navbar({ cartCount, onCartClick, onSearch }: NavbarProps
             >
               <Search size={20} />
             </button>
-            <a 
-              href="#catalogo" 
-              className="hidden sm:flex items-center gap-2 bg-pink-500 text-white px-5 md:px-6 py-2.5 rounded-full text-[10px] md:text-xs font-bold uppercase tracking-widest hover:bg-pink-600 transition-all shadow-lg shadow-pink-200"
-            >
-              Catálogo
-            </a>
+
+            {isAdmin && (
+              <button
+                onClick={onOpenAdmin}
+                className="hidden sm:flex items-center gap-1.5 bg-pink-500 text-white px-4 py-2.5 rounded-full text-[10px] font-black uppercase tracking-widest hover:bg-pink-600 transition-all shadow-lg shadow-pink-200"
+              >
+                <Settings size={14} />
+                Painel Admin
+              </button>
+            )}
+
+            {!userProfile ? (
+              <button
+                onClick={onOpenAuth}
+                className="flex items-center gap-1.5 bg-gray-100 hover:bg-gray-200 text-gray-900 px-3.5 sm:px-4 py-2.5 rounded-full text-[10px] md:text-xs font-bold uppercase tracking-wider transition-all"
+              >
+                <LogIn size={14} />
+                <span className="hidden sm:inline">Entrar</span>
+              </button>
+            ) : (
+              <div className="relative">
+                <button
+                  onClick={() => setIsAccountMenuOpen((prev) => !prev)}
+                  className="flex items-center gap-2 bg-gray-50 hover:bg-gray-100 border border-gray-200 pl-1.5 pr-3 py-1.5 rounded-full transition-all"
+                >
+                  {userProfile.photoURL ? (
+                    <img
+                      src={userProfile.photoURL}
+                      alt={userProfile.displayName}
+                      className="w-7 h-7 rounded-full object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <div className="w-7 h-7 rounded-full bg-pink-100 text-pink-600 flex items-center justify-center text-xs font-bold">
+                      {userProfile.displayName.charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <span className="hidden md:inline text-xs font-bold text-gray-800 max-w-[110px] truncate">
+                    {userProfile.displayName.split(' ')[0]}
+                  </span>
+                  {isAdmin && (
+                    <span className="hidden sm:inline bg-pink-500 text-white text-[8px] font-black uppercase px-1.5 py-0.5 rounded-full">
+                      ADM
+                    </span>
+                  )}
+                </button>
+
+                <AnimatePresence>
+                  {isAccountMenuOpen && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-40"
+                        onClick={() => setIsAccountMenuOpen(false)}
+                      />
+                      <motion.div
+                        initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 8, scale: 0.96 }}
+                        className="absolute right-0 mt-2 w-60 bg-white rounded-2xl shadow-2xl border border-gray-100 p-2 z-50"
+                      >
+                        <div className="px-3 py-2.5 border-b border-gray-100 mb-1">
+                          <p className="text-xs font-bold text-gray-900 truncate">{userProfile.displayName}</p>
+                          <p className="text-[11px] text-gray-400 truncate">{userProfile.email}</p>
+                        </div>
+
+                        {isAdmin && (
+                          <button
+                            onClick={() => {
+                              setIsAccountMenuOpen(false);
+                              onOpenAdmin();
+                            }}
+                            className="w-full flex items-center gap-2.5 px-3 py-2.5 text-xs font-bold text-pink-600 hover:bg-pink-50 rounded-xl transition-colors"
+                          >
+                            <Settings size={15} />
+                            Painel Administrador
+                          </button>
+                        )}
+
+                        <button
+                          onClick={() => {
+                            setIsAccountMenuOpen(false);
+                            onOpenOrders();
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 rounded-xl transition-colors"
+                        >
+                          <History size={15} />
+                          Minhas Compras Salvas
+                        </button>
+
+                        <button
+                          onClick={() => {
+                            setIsAccountMenuOpen(false);
+                            onLogout();
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2.5 text-xs font-semibold text-red-500 hover:bg-red-50 rounded-xl transition-colors"
+                        >
+                          <LogOut size={15} />
+                          Sair da Conta
+                        </button>
+                      </motion.div>
+                    </>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
+
             <motion.button
               whileTap={{ scale: 0.9 }}
               onClick={onCartClick}
               className="relative p-3 bg-gray-900 text-white rounded-full hover:bg-black transition-all shadow-xl shadow-gray-200"
               id="cart-button"
+              aria-label="Abrir carrinho"
             >
               <ShoppingCart size={20} />
               {cartCount > 0 && (
@@ -88,7 +234,6 @@ export default function Navbar({ cartCount, onCartClick, onSearch }: NavbarProps
         </div>
       </nav>
 
-      {/* Mobile Menu Overlay */}
       <AnimatePresence>
         {isMenuOpen && (
           <>
@@ -106,30 +251,86 @@ export default function Navbar({ cartCount, onCartClick, onSearch }: NavbarProps
               transition={{ type: 'spring', damping: 25, stiffness: 200 }}
               className="fixed top-0 left-0 h-full w-4/5 max-w-sm bg-white z-[60] p-8 lg:hidden shadow-2xl flex flex-col"
             >
-              <div className="flex justify-between items-center mb-12">
-                <span className="text-2xl font-serif font-black italic uppercase">MENU</span>
+              <div className="flex justify-between items-center mb-10">
+                <span className="text-2xl font-display font-black uppercase">MENU</span>
                 <button onClick={() => setIsMenuOpen(false)} className="p-2 hover:bg-gray-100 rounded-full">
                   <X size={24} />
                 </button>
               </div>
 
-              <div className="flex flex-col gap-8 flex-1">
-                <a href="#catalogo" onClick={() => setIsMenuOpen(false)} className="text-xl font-bold uppercase tracking-tighter hover:text-pink-500">Nossos Temas</a>
-                <a href="#como-funciona" onClick={() => setIsMenuOpen(false)} className="text-xl font-bold uppercase tracking-tighter hover:text-pink-500">Como Funciona</a>
-                <a href="#depoimentos" onClick={() => setIsMenuOpen(false)} className="text-xl font-bold uppercase tracking-tighter hover:text-pink-500">Quem já Alugou</a>
+              <div className="flex flex-col gap-6 flex-1">
+                <a href="#catalogo" onClick={() => setIsMenuOpen(false)} className="text-lg font-bold uppercase tracking-tight hover:text-pink-500">
+                  Nossos Temas
+                </a>
+                <a href="#como-funciona" onClick={() => setIsMenuOpen(false)} className="text-lg font-bold uppercase tracking-tight hover:text-pink-500">
+                  Como Funciona
+                </a>
+                <a href="#depoimentos" onClick={() => setIsMenuOpen(false)} className="text-lg font-bold uppercase tracking-tight hover:text-pink-500">
+                  Quem já Alugou
+                </a>
+
+                <div className="border-t border-gray-100 pt-6 flex flex-col gap-3">
+                  {!userProfile ? (
+                    <button
+                      onClick={() => {
+                        setIsMenuOpen(false);
+                        onOpenAuth();
+                      }}
+                      className="w-full flex items-center justify-center gap-2 bg-black text-white py-3.5 rounded-2xl text-xs font-black uppercase tracking-widest"
+                    >
+                      <UserIcon size={16} />
+                      Entrar / Cadastrar
+                    </button>
+                  ) : (
+                    <>
+                      {isAdmin && (
+                        <button
+                          onClick={() => {
+                            setIsMenuOpen(false);
+                            onOpenAdmin();
+                          }}
+                          className="w-full flex items-center justify-center gap-2 bg-pink-500 text-white py-3.5 rounded-2xl text-xs font-black uppercase tracking-widest"
+                        >
+                          <Settings size={16} />
+                          Painel Admin
+                        </button>
+                      )}
+                      <button
+                        onClick={() => {
+                          setIsMenuOpen(false);
+                          onOpenOrders();
+                        }}
+                        className="w-full flex items-center justify-center gap-2 bg-gray-100 text-gray-900 py-3.5 rounded-2xl text-xs font-bold uppercase tracking-wider"
+                      >
+                        <History size={16} />
+                        Minhas Compras Salvas
+                      </button>
+                      <button
+                        onClick={() => {
+                          setIsMenuOpen(false);
+                          onLogout();
+                        }}
+                        className="w-full flex items-center justify-center gap-2 text-red-500 py-2.5 text-xs font-bold uppercase tracking-wider"
+                      >
+                        <LogOut size={16} />
+                        Sair
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
 
               <div className="mt-auto pt-8 border-t border-gray-100 italic">
                 <div className="flex justify-center gap-6 mb-6">
-                  <a href="https://www.instagram.com/boa_festapegueemonte?igsh=aGE2bDZuMmNhbHJi" target="_blank" rel="noopener noreferrer" className="text-gray-400 hover:text-pink-500 transition-colors">
+                  <a href={instagramUrl} target="_blank" rel="noopener noreferrer" className="text-gray-400 hover:text-pink-500 transition-colors">
                     <Instagram size={20} />
                   </a>
-                  <a href={`mailto:${CONTACT_EMAIL}`} className="text-gray-400 hover:text-black transition-colors">
+                  <a href={`mailto:${contactEmail}`} className="text-gray-400 hover:text-black transition-colors">
                     <Mail size={20} />
                   </a>
                 </div>
                 <p className="text-[9px] text-gray-400 uppercase tracking-widest font-bold text-center">
-                  Boa Festa - Pegue & Monte
+                  {storeName} - {storeSubtitle}
                 </p>
               </div>
             </motion.div>

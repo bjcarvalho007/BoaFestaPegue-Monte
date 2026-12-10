@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Plus, Minus, ShoppingCart } from 'lucide-react';
+import { Plus, Minus, ShoppingCart, Pencil } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useState } from 'react';
 import { Product } from '../types';
@@ -13,14 +13,22 @@ interface ProductCardProps {
   product: Product;
   onAddToCart: (product: Product, quantity: number) => void;
   onImageClick?: (image: string, name: string) => void;
+  isAdmin?: boolean;
+  onEditClick?: (product: Product) => void;
   key?: string | number;
 }
 
-export default function ProductCard({ product, onAddToCart, onImageClick }: ProductCardProps) {
+export default function ProductCard({
+  product,
+  onAddToCart,
+  onImageClick,
+  isAdmin,
+  onEditClick,
+}: ProductCardProps) {
   const [quantity, setQuantity] = useState(1);
 
   const adjustQuantity = (amount: number) => {
-    setQuantity(prev => Math.max(1, prev + amount));
+    setQuantity((prev) => Math.max(1, prev + amount));
   };
 
   return (
@@ -31,7 +39,7 @@ export default function ProductCard({ product, onAddToCart, onImageClick }: Prod
       className="group bg-white rounded-[2rem] md:rounded-[2.5rem] overflow-hidden border border-gray-100 hover:border-pink-200 transition-all duration-500 hover:shadow-2xl hover:shadow-pink-50/50 flex flex-col h-full"
       id={`product-${product.id}`}
     >
-      <div 
+      <div
         className="relative aspect-square overflow-hidden bg-gray-50 flex items-center justify-center cursor-pointer group/img"
         onClick={() => onImageClick?.(product.image, product.name)}
       >
@@ -41,27 +49,45 @@ export default function ProductCard({ product, onAddToCart, onImageClick }: Prod
           className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover/img:scale-110"
           onError={(e) => {
             const target = e.target as HTMLImageElement;
-            if (target.src.includes('regenerated_image')) {
-              console.error(`Failed to load product image: ${product.image} at ${target.src}`);
+            if (!target.dataset.retried && !product.image.startsWith('http') && !product.image.startsWith('data:')) {
+              target.dataset.retried = '1';
+              const cleanName = product.image.replace(/^\/+/, '');
+              target.src = `${window.location.origin}/${cleanName}`;
+            } else if (!target.dataset.fallback) {
+              target.dataset.fallback = '1';
+              target.src = 'https://images.unsplash.com/photo-1530103862676-fa8c9d34bb34?auto=format&fit=crop&w=800&q=80';
             }
           }}
         />
         <div className="absolute inset-0 bg-black/0 group-hover/img:bg-black/10 transition-colors flex items-center justify-center">
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.8 }}
-              whileHover={{ opacity: 1, scale: 1 }}
-              className="bg-white/80 backdrop-blur-md p-3 rounded-full text-pink-500 shadow-xl opacity-0 group-hover/img:opacity-100 transition-all"
-            >
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-black uppercase tracking-widest px-2">Ver Foto</span>
-              </div>
-            </motion.div>
+          <motion.div
+            initial={{ opacity: 0, scale: 0.8 }}
+            whileHover={{ opacity: 1, scale: 1 }}
+            className="bg-white/80 backdrop-blur-md p-3 rounded-full text-pink-500 shadow-xl opacity-0 group-hover/img:opacity-100 transition-all"
+          >
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-black uppercase tracking-widest px-2">Ver Foto</span>
+            </div>
+          </motion.div>
         </div>
         <div className="absolute top-3 left-3 md:top-4 md:left-4 z-10">
           <span className="bg-white/90 backdrop-blur-md text-pink-500 border border-pink-100 px-3 py-1 rounded-full text-[9px] md:text-[10px] font-black uppercase tracking-widest shadow-sm">
             {product.category}
           </span>
         </div>
+        {isAdmin && onEditClick && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onEditClick(product);
+            }}
+            className="absolute top-3 right-3 md:top-4 md:right-4 z-20 flex items-center gap-1.5 bg-black/85 hover:bg-pink-500 text-white px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider shadow-lg transition-colors"
+          >
+            <Pencil size={12} />
+            Editar
+          </button>
+        )}
       </div>
 
       <div className="p-5 md:p-8 flex flex-col flex-1">

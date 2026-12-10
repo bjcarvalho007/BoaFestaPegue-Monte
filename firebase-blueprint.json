@@ -1,0 +1,122 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil de usuário autenticado (cliente ou administrador)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 1000 },
+        "role": { "type": "string", "enum": ["admin", "client"] },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Kit de decoração Pegue & Monte do catálogo",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "price": { "type": "number" },
+        "category": { "type": "string", "maxLength": 80 },
+        "image": { "type": "string", "maxLength": 400000 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "description", "price", "category", "image"]
+    },
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Configurações globais editáveis da loja",
+      "type": "object",
+      "properties": {
+        "storeName": { "type": "string", "maxLength": 100 },
+        "storeSubtitle": { "type": "string", "maxLength": 100 },
+        "heroBadge": { "type": "string", "maxLength": 80 },
+        "heroTitleLine1": { "type": "string", "maxLength": 60 },
+        "heroTitleLine2": { "type": "string", "maxLength": 60 },
+        "heroTitleHighlight": { "type": "string", "maxLength": 60 },
+        "heroDescription": { "type": "string", "maxLength": 500 },
+        "heroImage": { "type": "string", "maxLength": 400000 },
+        "location": { "type": "string", "maxLength": 120 },
+        "whatsappNumber": { "type": "string", "maxLength": 30 },
+        "contactEmail": { "type": "string", "maxLength": 200 },
+        "instagramUrl": { "type": "string", "maxLength": 500 },
+        "categories": { "type": "array" }
+      },
+      "required": ["storeName", "location", "whatsappNumber", "contactEmail"]
+    },
+    "SavedOrder": {
+      "title": "SavedOrder",
+      "description": "Reserva ou compra salva de um cliente",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerEmail": { "type": "string", "maxLength": 200 },
+        "items": { "type": "array" },
+        "total": { "type": "number" },
+        "eventDate": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["saved", "sent_whatsapp", "confirmed", "completed"] },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["userId", "customerName", "customerEmail", "items", "total", "status", "createdAt"]
+    },
+    "SavedCart": {
+      "title": "SavedCart",
+      "description": "Carrinho persistido do usuário logado",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "items": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["userId", "items", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Depoimento de cliente sobre os kits",
+      "type": "object",
+      "properties": {
+        "author": { "type": "string", "maxLength": 100 },
+        "text": { "type": "string", "maxLength": 800 },
+        "rating": { "type": "number" },
+        "date": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["author", "text", "rating", "date"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfis de clientes e administradores"
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Catálogo público de kits decorativos"
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "Configurações visuais e de contato da loja"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/SavedOrder" },
+      "description": "Compras e reservas salvas dos clientes"
+    },
+    "/carts/{userId}": {
+      "schema": { "$ref": "#/entities/SavedCart" },
+      "description": "Carrinho salvo por cliente"
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Depoimentos públicos dos clientes"
+    }
+  }
+}

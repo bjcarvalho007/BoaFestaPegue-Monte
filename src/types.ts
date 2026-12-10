@@ -10,6 +10,7 @@ export interface Product {
   price: number;
   category: string;
   image: string;
+  updatedAt?: string;
 }
 
 export interface CartItem extends Product {
@@ -22,4 +23,48 @@ export interface Review {
   text: string;
   rating: number;
   date: string;
+  userId?: string;
+}
+
+export interface StoreSettings {
+  storeName: string;
+  storeSubtitle: string;
+  heroBadge: string;
+  heroTitleLine1: string;
+  heroTitleLine2: string;
+  heroTitleHighlight: string;
+  heroDescription: string;
+  heroImage: string;
+  location: string;
+  whatsappNumber: string;
+  contactEmail: string;
+  instagramUrl: string;
+  categories: string[];
+}
+
+export type OrderStatus = 'saved' | 'sent_whatsapp' | 'confirmed' | 'completed';
+
+export interface SavedOrder {
+  id: string;
+  userId: string;
+  customerName: string;
+  customerEmail: string;
+  items: CartItem[];
+  total: number;
+  eventDate?: string;
+  notes?: string;
+  status: OrderStatus;
+  createdAt: string;
+}
+
+export type UserRole = 'admin' | 'client';
+
+export interface UserProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL?: string;
+  role: UserRole;
+  createdAt: string;
+  updatedAt?: string;
 }
