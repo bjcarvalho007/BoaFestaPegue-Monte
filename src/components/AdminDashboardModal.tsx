@@ -51,6 +51,7 @@ import {
   deleteUserProfileDoc,
   uploadKitImage,
   isAdminEmail,
+  testFirestoreAdminAccess,
 } from '../services/firebaseService';
 import { PRODUCTS } from '../data/mockData';
 import { getImageUrl, getGoogleDriveFallbackUrl } from '../utils/image';
@@ -64,6 +65,8 @@ interface AdminDashboardModalProps {
   products: Product[];
   isUsingFallbackProducts: boolean;
   firestorePermissionDenied: boolean;
+  permissionErrorDetails?: string[];
+  onClearPermissionErrors?: () => void;
   storeSettings: StoreSettings;
   orders: SavedOrder[];
   reviews: Review[];
@@ -104,6 +107,8 @@ export default function AdminDashboardModal({
   products,
   isUsingFallbackProducts,
   firestorePermissionDenied,
+  permissionErrorDetails = [],
+  onClearPermissionErrors,
   storeSettings,
   orders,
   reviews,
@@ -134,6 +139,8 @@ export default function AdminDashboardModal({
 
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [isTestingConnection, setIsTestingConnection] = useState(false);
+  const [liveCheckErrors, setLiveCheckErrors] = useState<string[]>([]);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -173,6 +180,23 @@ export default function AdminDashboardModal({
   const showToast = (type: 'success' | 'error', text: string) => {
     setStatusMessage({ type, text });
     setTimeout(() => setStatusMessage(null), 4500);
+  };
+
+  const handleTestConnection = async () => {
+    setIsTestingConnection(true);
+    setLiveCheckErrors([]);
+    try {
+      const result = await testFirestoreAdminAccess();
+      if (result.ok) {
+        onClearPermissionErrors?.();
+        showToast('success', 'Conexão com o Firestore validada! Todas as permissões estão funcionando.');
+      } else {
+        setLiveCheckErrors(result.errors);
+        showToast('error', 'Ainda há bloqueio nas regras do Firestore. Veja o detalhe no aviso amarelo.');
+      }
+    } finally {
+      setIsTestingConnection(false);
+    }
   };
 
   const ensureCatalogSeededBeforeEdit = async (excludeId?: string) => {
@@ -584,18 +608,37 @@ export default function AdminDashboardModal({
             <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
               <div className="max-w-[1440px] mx-auto space-y-6">
                 {firestorePermissionDenied && (
-                  <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-3">
-                    <AlertTriangle size={18} className="shrink-0 text-amber-600 mt-0.5" />
-                    <div>
-                      <p className="font-bold">
-                        Regras do Firestore ainda não publicadas no projeto boa-festa
-                      </p>
-                      <p className="mt-1 text-amber-800">
-                        Para salvar edições de kits, fotos, textos, usuários e pedidos online no banco de dados, abra o{' '}
-                        <strong>Firebase Console → Firestore Database → Rules</strong> e publique o conteúdo do arquivo{' '}
-                        <code>firestore.rules</code>.
-                      </p>
+                  <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                    <div className="flex items-start gap-3">
+                      <AlertTriangle size={18} className="shrink-0 text-amber-600 mt-0.5" />
+                      <div className="space-y-1.5">
+                        <p className="font-bold">
+                          Bloqueio de permissão detectado no Firestore (projeto boa-festa)
+                        </p>
+                        <p className="text-amber-800 leading-relaxed">
+                          Se você já publicou o <code>firestore.rules</code>, clique em{' '}
+                          <strong>Testar Conexão Agora</strong>. Caso continue bloqueado, verifique no{' '}
+                          <strong>Firebase Console → Firestore Database → Rules</strong> (banco{' '}
+                          <code>(default)</code>) se o botão <strong>Publicar</strong> foi clicado após colar todo o arquivo.
+                        </p>
+                        {(liveCheckErrors.length > 0 || permissionErrorDetails.length > 0) && (
+                          <div className="bg-white/75 border border-amber-200 rounded-xl p-2.5 font-mono text-[11px] text-amber-950 space-y-1">
+                            {(liveCheckErrors.length > 0 ? liveCheckErrors : permissionErrorDetails).map((err, i) => (
+                              <div key={i}>• {err}</div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      disabled={isTestingConnection}
+                      onClick={() => void handleTestConnection()}
+                      className="shrink-0 flex items-center gap-2 bg-amber-600 hover:bg-amber-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold transition-colors disabled:opacity-60"
+                    >
+                      <RefreshCw size={14} className={isTestingConnection ? 'animate-spin' : ''} />
+                      {isTestingConnection ? 'Testando...' : 'Testar Conexão Agora'}
+                    </button>
                   </div>
                 )}
 

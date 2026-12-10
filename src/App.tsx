@@ -50,7 +50,9 @@ export default function App() {
   const [firestoreProducts, setFirestoreProducts] = useState<Product[] | null>(null);
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
   const [firestoreReviews, setFirestoreReviews] = useState<Review[] | null>(null);
-  const [firestorePermissionDenied, setFirestorePermissionDenied] = useState(false);
+  const [permissionErrors, setPermissionErrors] = useState<Record<string, string>>({});
+  const firestorePermissionDenied = Object.keys(permissionErrors).length > 0;
+  const permissionErrorDetails = Object.values<string>(permissionErrors);
 
   const [authReady, setAuthReady] = useState(false);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
@@ -76,20 +78,43 @@ export default function App() {
     setTimeout(() => setAppToast(null), 3500);
   };
 
-  const handlePermissionDenied = () => {
-    setFirestorePermissionDenied(true);
+  const reportPermissionDenied = (channel: string, detail?: string) => {
+    setPermissionErrors((prev) => ({
+      ...prev,
+      [channel]: detail || channel,
+    }));
+  };
+
+  const clearPermissionChannel = (channel: string) => {
+    setPermissionErrors((prev) => {
+      if (!(channel in prev)) return prev;
+      const next = { ...prev };
+      delete next[channel];
+      return next;
+    });
   };
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
-        const profile = await ensureUserProfile(firebaseUser, handlePermissionDenied);
+        clearPermissionChannel('profile');
+        const profile = await ensureUserProfile(firebaseUser, (detail) =>
+          reportPermissionDenied('profile', detail)
+        );
         setUserProfile(profile);
       } else {
         setUserProfile(null);
         setUserOrders([]);
         setAllOrders([]);
         setAllUsers([]);
+        setPermissionErrors((prev) => {
+          const next = { ...prev };
+          delete next.profile;
+          delete next.userOrders;
+          delete next.allOrders;
+          delete next.allUsers;
+          return next;
+        });
         hasLoadedCartForUid.current = null;
       }
       setAuthReady(true);
@@ -99,18 +124,25 @@ export default function App() {
 
   useEffect(() => {
     const unsubProducts = subscribeToProducts(
-      (items) => setFirestoreProducts(items),
-      handlePermissionDenied
+      (items) => {
+        clearPermissionChannel('products');
+        setFirestoreProducts(items);
+      },
+      (detail) => reportPermissionDenied('products', detail)
     );
     const unsubSettings = subscribeToStoreSettings(
       (settings) => {
+        clearPermissionChannel('settings');
         if (settings) setStoreSettings(settings);
       },
-      handlePermissionDenied
+      (detail) => reportPermissionDenied('settings', detail)
     );
     const unsubReviews = subscribeToReviews(
-      (items) => setFirestoreReviews(items),
-      handlePermissionDenied
+      (items) => {
+        clearPermissionChannel('reviews');
+        setFirestoreReviews(items);
+      },
+      (detail) => reportPermissionDenied('reviews', detail)
     );
     return () => {
       unsubProducts();
@@ -125,7 +157,14 @@ export default function App() {
   useEffect(() => {
     if (!authReady || !uid) return;
 
-    const unsubOrders = subscribeToUserOrders(uid, setUserOrders, handlePermissionDenied);
+    const unsubOrders = subscribeToUserOrders(
+      uid,
+      (orders) => {
+        clearPermissionChannel('userOrders');
+        setUserOrders(orders);
+      },
+      (detail) => reportPermissionDenied('userOrders', detail)
+    );
 
     if (hasLoadedCartForUid.current !== uid) {
       hasLoadedCartForUid.current = uid;
@@ -152,8 +191,20 @@ export default function App() {
 
   useEffect(() => {
     if (!authReady || !isAdmin) return;
-    const unsubAllOrders = subscribeToAllOrders(setAllOrders, handlePermissionDenied);
-    const unsubAllUsers = subscribeToAllUsers(setAllUsers, handlePermissionDenied);
+    const unsubAllOrders = subscribeToAllOrders(
+      (orders) => {
+        clearPermissionChannel('allOrders');
+        setAllOrders(orders);
+      },
+      (detail) => reportPermissionDenied('allOrders', detail)
+    );
+    const unsubAllUsers = subscribeToAllUsers(
+      (users) => {
+        clearPermissionChannel('allUsers');
+        setAllUsers(users);
+      },
+      (detail) => reportPermissionDenied('allUsers', detail)
+    );
     return () => {
       unsubAllOrders();
       unsubAllUsers();
@@ -256,7 +307,7 @@ export default function App() {
           notes,
           status,
         },
-        handlePermissionDenied
+        (detail) => reportPermissionDenied('writeOrder', detail)
       );
       if (orderId.startsWith('local-')) {
         setUserOrders((prev) => [
@@ -728,6 +779,8 @@ export default function App() {
           products={products}
           isUsingFallbackProducts={isUsingFallbackProducts}
           firestorePermissionDenied={firestorePermissionDenied}
+          permissionErrorDetails={permissionErrorDetails}
+          onClearPermissionErrors={() => setPermissionErrors({})}
           storeSettings={storeSettings}
           orders={allOrders}
           reviews={reviews}

@@ -22,6 +22,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   setDoc,
   addDoc,
   updateDoc,
@@ -362,7 +363,7 @@ export async function deleteCurrentUserAccount(currentPassword?: string): Promis
 
 export async function ensureUserProfile(
   user: User,
-  onPermissionDenied?: () => void
+  onPermissionDenied?: (detail?: string) => void
 ): Promise<UserProfile> {
   const email = (user.email || '').trim().toLowerCase();
   const isDefaultAdmin = isAdminEmail(email);
@@ -414,7 +415,7 @@ export async function ensureUserProfile(
     return newProfile;
   } catch (error) {
     if (isPermissionDeniedError(error)) {
-      onPermissionDenied?.();
+      onPermissionDenied?.(`users/${user.uid} (leitura/gravação de perfil)`);
     } else {
       console.warn('User profile sync warning:', buildFirestoreErrorInfo(error, OperationType.WRITE, `users/${user.uid}`));
     }
@@ -433,7 +434,7 @@ export async function ensureUserProfile(
 
 export function subscribeToAllUsers(
   onData: (users: UserProfile[]) => void,
-  onPermissionDenied?: () => void
+  onPermissionDenied?: (detail?: string) => void
 ): Unsubscribe {
   const q = query(collection(db, 'users'), limit(100));
   return onSnapshot(
@@ -449,7 +450,7 @@ export function subscribeToAllUsers(
     },
     (error) => {
       if (isPermissionDeniedError(error)) {
-        onPermissionDenied?.();
+        onPermissionDenied?.('users (listar usuários)');
         return;
       }
       console.warn('Users listener warning:', buildFirestoreErrorInfo(error, OperationType.LIST, 'users'));
@@ -463,7 +464,7 @@ export async function deleteUserProfileDoc(uid: string): Promise<void> {
 
 export function subscribeToProducts(
   onData: (products: Product[]) => void,
-  onPermissionDenied?: () => void
+  onPermissionDenied?: (detail?: string) => void
 ): Unsubscribe {
   const q = query(collection(db, 'products'), limit(100));
   return onSnapshot(
@@ -477,7 +478,7 @@ export function subscribeToProducts(
     },
     (error) => {
       if (isPermissionDeniedError(error)) {
-        onPermissionDenied?.();
+        onPermissionDenied?.('products (ler catálogo)');
         return;
       }
       console.warn('Products listener warning:', buildFirestoreErrorInfo(error, OperationType.LIST, 'products'));
@@ -521,7 +522,7 @@ export async function seedInitialProducts(products: Product[]): Promise<void> {
 
 export function subscribeToStoreSettings(
   onData: (settings: StoreSettings | null) => void,
-  onPermissionDenied?: () => void
+  onPermissionDenied?: (detail?: string) => void
 ): Unsubscribe {
   return onSnapshot(
     doc(db, 'settings', 'store'),
@@ -534,7 +535,7 @@ export function subscribeToStoreSettings(
     },
     (error) => {
       if (isPermissionDeniedError(error)) {
-        onPermissionDenied?.();
+        onPermissionDenied?.('settings/store (ler configurações)');
         return;
       }
       console.warn('Settings listener warning:', buildFirestoreErrorInfo(error, OperationType.GET, 'settings/store'));
@@ -584,7 +585,7 @@ export async function saveStoreSettings(settings: StoreSettings): Promise<void> 
 
 export function subscribeToReviews(
   onData: (reviews: Review[]) => void,
-  onPermissionDenied?: () => void
+  onPermissionDenied?: (detail?: string) => void
 ): Unsubscribe {
   const q = query(collection(db, 'reviews'), orderBy('date', 'desc'), limit(50));
   return onSnapshot(
@@ -598,7 +599,7 @@ export function subscribeToReviews(
     },
     (error) => {
       if (isPermissionDeniedError(error)) {
-        onPermissionDenied?.();
+        onPermissionDenied?.('reviews (ler depoimentos)');
         return;
       }
       console.warn('Reviews listener warning:', buildFirestoreErrorInfo(error, OperationType.LIST, 'reviews'));
@@ -640,7 +641,7 @@ export async function deleteReviewFromFirestore(reviewId: string): Promise<void>
 
 export async function saveOrder(
   order: Omit<SavedOrder, 'id' | 'createdAt'>,
-  onPermissionDenied?: () => void
+  onPermissionDenied?: (detail?: string) => void
 ): Promise<string> {
   const createdAt = new Date().toISOString();
   const payload = {
@@ -661,7 +662,7 @@ export async function saveOrder(
     return docRef.id;
   } catch (error) {
     if (isPermissionDeniedError(error)) {
-      onPermissionDenied?.();
+      onPermissionDenied?.('orders (salvar pedido)');
       const localId = `local-${Date.now()}`;
       const existing = readLocalOrders(order.userId);
       writeLocalOrders(order.userId, [{ id: localId, ...payload }, ...existing]);
@@ -674,7 +675,7 @@ export async function saveOrder(
 export function subscribeToUserOrders(
   userId: string,
   onData: (orders: SavedOrder[]) => void,
-  onPermissionDenied?: () => void
+  onPermissionDenied?: (detail?: string) => void
 ): Unsubscribe {
   const q = query(collection(db, 'orders'), where('userId', '==', userId), limit(50));
   return onSnapshot(
@@ -690,7 +691,7 @@ export function subscribeToUserOrders(
     },
     (error) => {
       if (isPermissionDeniedError(error)) {
-        onPermissionDenied?.();
+        onPermissionDenied?.('orders (pedidos do cliente)');
         onData(readLocalOrders(userId));
         return;
       }
@@ -701,7 +702,7 @@ export function subscribeToUserOrders(
 
 export function subscribeToAllOrders(
   onData: (orders: SavedOrder[]) => void,
-  onPermissionDenied?: () => void
+  onPermissionDenied?: (detail?: string) => void
 ): Unsubscribe {
   const q = query(collection(db, 'orders'), limit(100));
   return onSnapshot(
@@ -717,12 +718,42 @@ export function subscribeToAllOrders(
     },
     (error) => {
       if (isPermissionDeniedError(error)) {
-        onPermissionDenied?.();
+        onPermissionDenied?.('orders (todos os pedidos)');
         return;
       }
       console.warn('All orders listener warning:', buildFirestoreErrorInfo(error, OperationType.LIST, 'orders'));
     }
   );
+}
+
+export async function testFirestoreAdminAccess(): Promise<{ ok: boolean; errors: string[] }> {
+  const errors: string[] = [];
+  if (auth.currentUser) {
+    try {
+      await auth.currentUser.getIdToken(true);
+    } catch {
+      // Ignore token refresh errors
+    }
+  }
+
+  const checks: Array<{ label: string; run: () => Promise<unknown> }> = [
+    { label: 'products', run: () => getDocs(query(collection(db, 'products'), limit(1))) },
+    { label: 'settings/store', run: () => getDoc(doc(db, 'settings', 'store')) },
+    { label: 'reviews', run: () => getDocs(query(collection(db, 'reviews'), limit(1))) },
+    { label: 'users', run: () => getDocs(query(collection(db, 'users'), limit(1))) },
+    { label: 'orders', run: () => getDocs(query(collection(db, 'orders'), limit(1))) },
+  ];
+
+  for (const check of checks) {
+    try {
+      await check.run();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      errors.push(`${check.label}: ${msg}`);
+    }
+  }
+
+  return { ok: errors.length === 0, errors };
 }
 
 export async function updateOrderStatus(orderId: string, status: OrderStatus): Promise<void> {
