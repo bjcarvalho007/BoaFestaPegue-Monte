@@ -178,6 +178,9 @@ export async function registerWithEmail(
   if (name.trim()) {
     await updateProfile(result.user, { displayName: name.trim() });
   }
+  await sendEmailVerification(result.user).catch(() => {
+    // Ignore verification mail dispatch warnings on sign-up
+  });
   return result.user;
 }
 
@@ -372,8 +375,10 @@ export async function ensureUserProfile(
     const snap = await getDoc(userRef);
     if (snap.exists()) {
       const data = snap.data() as UserProfile;
-      const role: UserRole =
-        canClaimAdminInFirestore || data.role === 'admin' ? 'admin' : 'client';
+      const role: UserRole = canClaimAdminInFirestore ? 'admin' : 'client';
+      const firestoreSafeRole: UserRole = canClaimAdminInFirestore
+        ? 'admin'
+        : data.role || 'client';
       const updated: UserProfile = {
         uid: user.uid,
         email: user.email || data.email,
@@ -385,8 +390,11 @@ export async function ensureUserProfile(
         createdAt: data.createdAt || now,
         updatedAt: now,
       };
-      if (data.role !== role || data.displayName !== updated.displayName) {
-        await setDoc(userRef, updated, { merge: true });
+      if (
+        (canClaimAdminInFirestore && data.role !== 'admin') ||
+        data.displayName !== updated.displayName
+      ) {
+        await setDoc(userRef, { ...updated, role: firestoreSafeRole }, { merge: true });
       }
       return updated;
     }
@@ -447,13 +455,6 @@ export function subscribeToAllUsers(
       console.warn('Users listener warning:', buildFirestoreErrorInfo(error, OperationType.LIST, 'users'));
     }
   );
-}
-
-export async function updateUserRole(uid: string, role: UserRole): Promise<void> {
-  await updateDoc(doc(db, 'users', uid), {
-    role,
-    updatedAt: new Date().toISOString(),
-  });
 }
 
 export async function deleteUserProfileDoc(uid: string): Promise<void> {

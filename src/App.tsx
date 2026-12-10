@@ -37,8 +37,9 @@ import {
   deleteOrder,
   loadUserCart,
   saveUserCart,
+  isAdminEmail,
 } from './services/firebaseService';
-import { ArrowRight, Sparkles, Instagram, Mail, MapPin, Check, Pencil } from 'lucide-react';
+import { ArrowRight, Sparkles, Instagram, Mail, MapPin, Check, Pencil, ShieldAlert } from 'lucide-react';
 
 export default function App() {
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
@@ -343,6 +344,25 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {userProfile &&
+        isAdminEmail(userProfile.email) &&
+        auth.currentUser &&
+        !auth.currentUser.emailVerified && (
+          <div className="bg-amber-50 border-b border-amber-200 px-4 py-3 text-xs text-amber-900 flex flex-wrap items-center justify-center gap-3">
+            <span className="inline-flex items-center gap-2 font-semibold">
+              <ShieldAlert size={15} className="text-amber-600 shrink-0" />
+              E-mail administrativo ainda não verificado. Entre com o Google ou confirme seu e-mail no perfil para liberar o Painel Admin.
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsProfileModalOpen(true)}
+              className="bg-amber-600 hover:bg-amber-700 text-white px-3 py-1 rounded-lg font-bold transition-colors"
+            >
+              Verificar E-mail
+            </button>
+          </div>
+        )}
 
       <main className="flex-1">
         <section className="relative min-h-[600px] lg:min-h-[85vh] flex items-center overflow-hidden bg-white">

@@ -26,17 +26,14 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isSignedIn() && (
-        (('email_verified' in request.auth.token) &&
-          request.auth.token.email_verified == true &&
-          ('email' in request.auth.token) && (
-          request.auth.token.email == 'bjcarvalho007@gmail.com' ||
-          request.auth.token.email == 'miriankelly.8@gmail.com'
-        )) ||
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-          ('role' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) &&
-          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
-      );
+      return isSignedIn() &&
+        ('email_verified' in request.auth.token) &&
+        request.auth.token.email_verified == true &&
+        ('email' in request.auth.token) &&
+        request.auth.token.email.lower() in [
+          'bjcarvalho007@gmail.com',
+          'miriankelly.8@gmail.com'
+        ];
     }
 
     function isValidUserProfile(data, userId) {
@@ -121,12 +118,15 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(userId) && isOwner(userId) && isValidUserProfile(incoming(), userId) && (
-        !('email' in request.auth.token) || incoming().email == request.auth.token.email
+        !('email' in request.auth.token) || incoming().email.lower() == request.auth.token.email.lower()
       ) && (
         incoming().role == 'client' || isAdmin()
       );
       allow update: if isValidId(userId) && isValidUserProfile(incoming(), userId) && (
-        isAdmin() || (
+        (isAdmin() && (
+          incoming().role == 'client' ||
+          incoming().email.lower() in ['bjcarvalho007@gmail.com', 'miriankelly.8@gmail.com']
+        )) || (
           isOwner(userId) &&
           resource != null &&
           incoming().role == existing().role &&

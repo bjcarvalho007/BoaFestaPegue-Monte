@@ -35,7 +35,6 @@ import {
   Review,
   OrderStatus,
   UserProfile,
-  UserRole,
   HowItWorksStep,
 } from '../types';
 import {
@@ -49,9 +48,9 @@ import {
   addReviewToFirestore,
   updateReviewInFirestore,
   deleteReviewFromFirestore,
-  updateUserRole,
   deleteUserProfileDoc,
   uploadKitImage,
+  isAdminEmail,
 } from '../services/firebaseService';
 import { PRODUCTS } from '../data/mockData';
 import { getImageUrl, getGoogleDriveFallbackUrl } from '../utils/image';
@@ -349,18 +348,6 @@ export default function AdminDashboardModal({
       showToast('success', 'Depoimento removido.');
     } catch {
       showToast('error', 'Erro ao remover depoimento.');
-    }
-  };
-
-  const handleToggleUserRole = async (user: UserProfile, newRole: UserRole) => {
-    try {
-      await updateUserRole(user.uid, newRole);
-      showToast(
-        'success',
-        `Permissão de ${user.displayName} alterada para ${newRole === 'admin' ? 'Administrador' : 'Cliente'}.`
-      );
-    } catch {
-      showToast('error', 'Erro ao alterar permissão do usuário.');
     }
   };
 
@@ -1709,6 +1696,19 @@ export default function AdminDashboardModal({
                 {/* USERS TAB */}
                 {activeTab === 'users' && (
                   <div className="space-y-4">
+                    <div className="p-4 rounded-2xl bg-slate-900 text-white text-xs flex items-start gap-3">
+                      <Shield size={17} className="shrink-0 text-pink-400 mt-0.5" />
+                      <div>
+                        <p className="font-bold">Acesso Administrativo Exclusivo</p>
+                        <p className="text-slate-300 mt-0.5">
+                          Somente os e-mails autorizados{' '}
+                          <span className="text-white font-semibold">bjcarvalho007@gmail.com</span> e{' '}
+                          <span className="text-white font-semibold">miriankelly.8@gmail.com</span>{' '}
+                          (com conta verificada) possuem permissão de administrador. Todos os demais cadastros atuam exclusivamente como clientes.
+                        </p>
+                      </div>
+                    </div>
+
                     <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div className="relative flex-1 max-w-md">
                         <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -1734,6 +1734,7 @@ export default function AdminDashboardModal({
                       <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100">
                         {filteredUsers.map((u) => {
                           const isSelf = u.uid === currentAdmin?.uid;
+                          const isExclusiveAdmin = isAdminEmail(u.email);
                           return (
                             <div
                               key={u.uid}
@@ -1758,10 +1759,10 @@ export default function AdminDashboardModal({
                                     <span className="text-xs font-medium text-slate-400">·</span>
                                     <span
                                       className={`text-xs font-semibold ${
-                                        u.role === 'admin' ? 'text-pink-600' : 'text-slate-500'
+                                        isExclusiveAdmin ? 'text-pink-600' : 'text-slate-500'
                                       }`}
                                     >
-                                      {u.role === 'admin' ? 'Administrador' : 'Cliente'}
+                                      {isExclusiveAdmin ? 'Administrador Exclusivo' : 'Cliente'}
                                     </span>
                                     {isSelf && <span className="text-xs font-normal text-slate-400">(Você)</span>}
                                   </div>
@@ -1773,27 +1774,15 @@ export default function AdminDashboardModal({
                               </div>
 
                               <div className="flex items-center gap-2">
-                                {!isSelf && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        void handleToggleUserRole(u, u.role === 'admin' ? 'client' : 'admin')
-                                      }
-                                      className="flex items-center gap-1.5 bg-slate-100 hover:bg-pink-50 text-slate-800 hover:text-pink-600 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors"
-                                    >
-                                      <Shield size={13} />
-                                      {u.role === 'admin' ? 'Tornar Cliente' : 'Tornar Admin'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleDeleteUserDoc(u.uid)}
-                                      className="p-2 text-slate-400 hover:text-red-600 rounded-xl hover:bg-red-50"
-                                      title="Remover usuário do banco"
-                                    >
-                                      <Trash2 size={15} />
-                                    </button>
-                                  </>
+                                {!isSelf && !isExclusiveAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteUserDoc(u.uid)}
+                                    className="p-2 text-slate-400 hover:text-red-600 rounded-xl hover:bg-red-50"
+                                    title="Remover usuário do banco"
+                                  >
+                                    <Trash2 size={15} />
+                                  </button>
                                 )}
                               </div>
                             </div>
