@@ -118,7 +118,7 @@ export default function ProductCard({
           {product.description}
         </p>
         <p
-          className={`text-[10px] md:text-xs font-bold mb-5 tabular-nums ${
+          className={`text-[11px] md:text-xs font-bold mb-5 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-1.5 ${
             maxStock === 0
               ? 'text-red-500'
               : maxStock === 1
@@ -132,8 +132,14 @@ export default function ProductCard({
               ? '1 unidade disponível'
               : `${maxStock} unidades disponíveis`}
           {maxStock > 0 && (
-            <span className="text-gray-400 font-medium">
-              {product.pickupOnly ? ' · Somente retirada' : ' · Retirada ou entrega'}
+            <span
+              className={`inline-flex items-center px-2.5 py-0.5 rounded-lg text-[10px] md:text-xs font-extrabold uppercase tracking-wider border ${
+                product.pickupOnly
+                  ? 'bg-amber-100 text-amber-900 border-amber-300'
+                  : 'bg-pink-50 text-pink-700 border-pink-200'
+              }`}
+            >
+              {product.pickupOnly ? 'Somente retirada' : 'Retirada ou entrega'}
             </span>
           )}
         </p>

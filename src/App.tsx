@@ -938,10 +938,10 @@ export default function App() {
                 key={idx}
                 className="relative p-6 md:p-8 bg-gray-50 rounded-[2rem] md:rounded-[2.5rem] border border-gray-100 hover:border-pink-200 transition-colors group"
               >
-                <span className="text-4xl md:text-5xl font-display font-black text-pink-100 absolute top-4 right-6 group-hover:text-pink-200 transition-colors">
+                <span className="text-4xl md:text-5xl font-display font-black text-pink-500 absolute top-4 right-6 group-hover:text-pink-600 transition-colors">
                   {item.step}
                 </span>
-                <h3 className="text-lg md:text-xl font-bold uppercase tracking-tight mb-4 relative z-10">
+                <h3 className="text-lg md:text-xl font-bold uppercase tracking-tight mb-4 pr-12 relative z-10">
                   {item.title}
                 </h3>
                 <p className="text-gray-500 text-xs md:text-sm leading-relaxed relative z-10">
