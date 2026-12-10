@@ -198,7 +198,7 @@ export default function AuthModal({ isOpen, onClose, onSuccess, subtitle }: Auth
                 <div>
                   <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.25em] text-pink-500 mb-1">
                     <ShieldCheck size={13} />
-                    Área do Cliente & Admin
+                    MEU AMBIENTE
                   </span>
                   <h3 className="text-2xl font-display font-bold uppercase tracking-tight text-gray-900">
                     {mode === 'login'
