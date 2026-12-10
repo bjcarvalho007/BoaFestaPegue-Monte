@@ -29,6 +29,14 @@ export default function ProductCard({
   const maxStock = normalizeProductStock(product.stock);
   const [quantity, setQuantity] = useState(1);
   const effectiveQuantity = maxStock === 0 ? 0 : Math.min(quantity, maxStock);
+  const hasPromo =
+    typeof product.originalPrice === 'number' &&
+    product.originalPrice > product.price &&
+    product.price >= 0;
+  const discountPercent =
+    hasPromo && product.originalPrice! > 0
+      ? Math.round(((product.originalPrice! - product.price) / product.originalPrice!) * 100)
+      : 0;
 
   const adjustQuantity = (amount: number) => {
     if (maxStock <= 0) return;
@@ -110,9 +118,27 @@ export default function ProductCard({
           <h3 className="text-sm md:text-lg font-bold text-gray-900 leading-tight">
             {product.name}
           </h3>
-          <span className="text-sm md:text-lg font-black text-gray-900 whitespace-nowrap">
-            R$ {product.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-          </span>
+          <div className="text-right shrink-0">
+            {hasPromo && (
+              <div className="flex items-center justify-end gap-1.5 mb-0.5">
+                <span className="text-[10px] md:text-xs text-gray-400 line-through font-semibold tabular-nums">
+                  R$ {product.originalPrice!.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                </span>
+                {discountPercent >= 1 && (
+                  <span className="text-[9px] md:text-[10px] font-black uppercase bg-pink-100 text-pink-700 px-1.5 py-0.5 rounded-md tabular-nums">
+                    -{discountPercent}%
+                  </span>
+                )}
+              </div>
+            )}
+            <span
+              className={`text-sm md:text-lg font-black whitespace-nowrap tabular-nums ${
+                hasPromo ? 'text-pink-600' : 'text-gray-900'
+              }`}
+            >
+              R$ {product.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+            </span>
+          </div>
         </div>
         <p className="text-[10px] md:text-sm text-gray-500 mb-3 line-clamp-2">
           {product.description}

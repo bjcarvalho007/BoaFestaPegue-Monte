@@ -53,13 +53,15 @@ service cloud.firestore {
 
     function isValidProduct(data) {
       return data.keys().hasAll(['id', 'name', 'description', 'price', 'category', 'image']) &&
-        data.keys().hasOnly(['id', 'name', 'description', 'price', 'category', 'image', 'stock', 'pickupOnly', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'description', 'price', 'originalPrice', 'category', 'image', 'stock', 'pickupOnly', 'allowSameDayMultiple', 'updatedAt']) &&
         data.id is string && data.id.size() <= 128 &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
         data.description is string && data.description.size() <= 1000 &&
         data.price is number && data.price >= 0 &&
+        (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= 0)) &&
         (!('stock' in data) || (data.stock is number && data.stock >= 0 && data.stock <= 1000)) &&
         (!('pickupOnly' in data) || data.pickupOnly is bool) &&
+        (!('allowSameDayMultiple' in data) || data.allowSameDayMultiple is bool) &&
         data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
         data.image is string && data.image.size() <= 400000 &&
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
@@ -92,7 +94,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'userId', 'customerName', 'customerEmail', 'customerPhone', 'notifyOnAccept',
           'paymentMethod', 'fulfillmentType', 'deliveryAddress',
-          'items', 'total', 'eventDate', 'eventTime', 'notes', 'status', 'createdAt'
+          'items', 'total', 'eventDate', 'eventTime', 'eventEndTime', 'notes', 'status', 'createdAt'
         ]) &&
         data.userId is string && data.userId.size() <= 128 &&
         data.customerName is string && data.customerName.size() <= 120 &&
@@ -106,6 +108,7 @@ service cloud.firestore {
         data.total is number && data.total >= 0 &&
         (!('eventDate' in data) || (data.eventDate is string && data.eventDate.size() <= 40)) &&
         (!('eventTime' in data) || (data.eventTime is string && data.eventTime.size() <= 20)) &&
+        (!('eventEndTime' in data) || (data.eventEndTime is string && data.eventEndTime.size() <= 20)) &&
         (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
         data.status in ['saved', 'sent_whatsapp', 'confirmed', 'completed', 'rejected'] &&
         data.createdAt is string && data.createdAt.size() <= 64;
@@ -113,10 +116,11 @@ service cloud.firestore {
 
     function isValidAvailabilitySlot(data) {
       return data.keys().hasAll(['userId', 'eventDate', 'items', 'status', 'createdAt']) &&
-        data.keys().hasOnly(['userId', 'eventDate', 'eventTime', 'items', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'eventDate', 'eventTime', 'eventEndTime', 'items', 'status', 'createdAt']) &&
         data.userId is string && data.userId.size() <= 128 &&
         data.eventDate is string && data.eventDate.size() >= 1 && data.eventDate.size() <= 40 &&
         (!('eventTime' in data) || (data.eventTime is string && data.eventTime.size() <= 20)) &&
+        (!('eventEndTime' in data) || (data.eventEndTime is string && data.eventEndTime.size() <= 20)) &&
         data.items is list && data.items.size() >= 1 && data.items.size() <= 50 &&
         data.status in ['saved', 'sent_whatsapp', 'confirmed', 'completed', 'rejected'] &&
         data.createdAt is string && data.createdAt.size() <= 64;
@@ -195,7 +199,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'status', 'customerPhone', 'notifyOnAccept', 'paymentMethod',
-            'fulfillmentType', 'deliveryAddress', 'eventDate', 'eventTime', 'notes'
+            'fulfillmentType', 'deliveryAddress', 'eventDate', 'eventTime', 'eventEndTime', 'notes'
           ])
         )
       );

@@ -23,6 +23,7 @@ import { getImageUrl } from '../utils/image';
 import {
   PAYMENT_METHOD_LABELS,
   FULFILLMENT_TYPE_LABELS,
+  formatEventTimeRange,
 } from '../services/firebaseService';
 
 interface ClientOrdersModalProps {
@@ -127,7 +128,7 @@ export default function ClientOrdersModal({
                               {new Date(order.createdAt).toLocaleDateString('pt-BR')}
                             </span>
                           </div>
-                          {(order.eventDate || order.eventTime) && (
+                          {(order.eventDate || order.eventTime || order.eventEndTime) && (
                             <div className="flex flex-wrap items-center gap-3 mt-2 text-xs text-gray-600">
                               {order.eventDate && (
                                 <span className="flex items-center gap-1.5">
@@ -135,10 +136,13 @@ export default function ClientOrdersModal({
                                   Data: <strong>{order.eventDate}</strong>
                                 </span>
                               )}
-                              {order.eventTime && (
+                              {(order.eventTime || order.eventEndTime) && (
                                 <span className="flex items-center gap-1.5">
                                   <Clock size={13} className="text-pink-500" />
-                                  Horário: <strong>{order.eventTime}</strong>
+                                  Horário:{' '}
+                                  <strong>
+                                    {formatEventTimeRange(order.eventTime, order.eventEndTime)}
+                                  </strong>
                                 </span>
                               )}
                             </div>

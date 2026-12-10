@@ -67,6 +67,8 @@ import {
   testFirestoreAdminAccess,
   fetchDriveFolderPhotos,
   normalizeProductStock,
+  getReservedQuantityForSlot,
+  formatEventTimeRange,
   PAYMENT_METHOD_LABELS,
   FULFILLMENT_TYPE_LABELS,
 } from '../services/firebaseService';
@@ -105,6 +107,7 @@ const EMPTY_PRODUCT: Product = {
   price: 40,
   stock: 1,
   pickupOnly: false,
+  allowSameDayMultiple: true,
   category: 'Festa',
   image: '',
 };
@@ -609,6 +612,27 @@ export default function AdminDashboardModal({
     [orders]
   );
 
+  const activeOrderSlots = useMemo(
+    () =>
+      orders
+        .filter(
+          (o) =>
+            Boolean(o.eventDate) &&
+            (o.status === 'confirmed' || o.status === 'sent_whatsapp')
+        )
+        .map((o) => ({
+          id: o.id,
+          userId: o.userId,
+          eventDate: o.eventDate || '',
+          eventTime: o.eventTime,
+          eventEndTime: o.eventEndTime,
+          items: o.items.map((it) => ({ id: it.id, quantity: it.quantity })),
+          status: o.status,
+          createdAt: o.createdAt,
+        })),
+    [orders]
+  );
+
   const navItems: {
     id: AdminTab;
     label: string;
@@ -964,7 +988,11 @@ export default function AdminDashboardModal({
                                   <p className="text-xs text-slate-500 tabular-nums">
                                     {order.items.length} kit(s) ·{' '}
                                     {order.eventDate
-                                      ? `Festa: ${order.eventDate}${order.eventTime ? ` às ${order.eventTime}` : ''}`
+                                      ? `Festa: ${order.eventDate}${
+                                          formatEventTimeRange(order.eventTime, order.eventEndTime)
+                                            ? ` (${formatEventTimeRange(order.eventTime, order.eventEndTime)})`
+                                            : ''
+                                        }`
                                       : new Date(order.createdAt).toLocaleDateString('pt-BR')}
                                   </p>
                                 </div>
@@ -1132,10 +1160,36 @@ export default function AdminDashboardModal({
                               />
                             </div>
 
-                            <div className="grid sm:grid-cols-3 gap-4">
+                            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
                               <div>
                                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                                  Preço (R$)
+                                  Valor Antes / De (opcional)
+                                </label>
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  value={
+                                    editingProduct.originalPrice !== undefined &&
+                                    editingProduct.originalPrice !== null
+                                      ? editingProduct.originalPrice
+                                      : ''
+                                  }
+                                  onChange={(e) => {
+                                    const raw = e.target.value;
+                                    setEditingProduct({
+                                      ...editingProduct,
+                                      originalPrice: raw === '' ? undefined : Math.max(0, Number(raw)),
+                                    });
+                                  }}
+                                  placeholder="Sem promoção"
+                                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-pink-400 tabular-nums"
+                                />
+                              </div>
+
+                              <div>
+                                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                  Preço Atual / Agora (R$)
                                 </label>
                                 <input
                                   type="number"
@@ -1190,6 +1244,31 @@ export default function AdminDashboardModal({
                                 </select>
                               </div>
                             </div>
+                            {typeof editingProduct.originalPrice === 'number' &&
+                            editingProduct.originalPrice > 0 ? (
+                              editingProduct.originalPrice > editingProduct.price ? (
+                                <p className="text-[11px] font-semibold text-pink-600 bg-pink-50 border border-pink-100 rounded-xl px-3 py-2 tabular-nums">
+                                  Prévia da promoção: De{' '}
+                                  <span className="line-through text-slate-400">
+                                    R${' '}
+                                    {editingProduct.originalPrice.toLocaleString('pt-BR', {
+                                      minimumFractionDigits: 2,
+                                    })}
+                                  </span>{' '}
+                                  por{' '}
+                                  <strong>
+                                    R${' '}
+                                    {editingProduct.price.toLocaleString('pt-BR', {
+                                      minimumFractionDigits: 2,
+                                    })}
+                                  </strong>
+                                </p>
+                              ) : (
+                                <p className="text-[11px] font-medium text-amber-700">
+                                  Para exibir o preço tachado de promoção, o &quot;Valor Antes&quot; precisa ser maior que o &quot;Preço Atual&quot;.
+                                </p>
+                              )
+                            ) : null}
                             <p className="text-[11px] text-slate-500">
                               O estoque define quantos clientes podem reservar este mesmo kit na mesma
                               data e horário (ex: coloque 0 para pausar temporariamente).
@@ -1229,6 +1308,51 @@ export default function AdminDashboardModal({
                                   Somente Retirada no Local
                                 </button>
                               </div>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1.5">
+                                Reservas no Mesmo Dia
+                              </label>
+                              <div className="grid sm:grid-cols-2 gap-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingProduct({
+                                      ...editingProduct,
+                                      allowSameDayMultiple: true,
+                                    })
+                                  }
+                                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-bold transition-colors ${
+                                    editingProduct.allowSameDayMultiple !== false
+                                      ? 'bg-emerald-600 text-white border-emerald-600'
+                                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  <Clock size={14} />
+                                  Permitir mais de 1 reserva/dia
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingProduct({
+                                      ...editingProduct,
+                                      allowSameDayMultiple: false,
+                                    })
+                                  }
+                                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-bold transition-colors ${
+                                    editingProduct.allowSameDayMultiple === false
+                                      ? 'bg-amber-600 text-white border-amber-600'
+                                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  <Calendar size={14} />
+                                  Apenas 1 reserva por dia
+                                </button>
+                              </div>
+                              <p className="text-[11px] text-slate-500 mt-1">
+                                Quando liberado para mais de 1 reserva/dia, o kit volta a ficar disponível automaticamente após o horário de término da festa anterior.
+                              </p>
                             </div>
 
                             <div>
@@ -1346,9 +1470,27 @@ export default function AdminDashboardModal({
                               <div className="p-4 flex-1 flex flex-col">
                                 <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
                                   <span>{product.category}</span>
-                                  <span className="font-bold text-slate-900 tabular-nums">
-                                    R$ {product.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                                  </span>
+                                  <div className="flex items-center gap-1.5 tabular-nums">
+                                    {typeof product.originalPrice === 'number' &&
+                                      product.originalPrice > product.price && (
+                                        <span className="text-[11px] text-slate-400 line-through">
+                                          R${' '}
+                                          {product.originalPrice.toLocaleString('pt-BR', {
+                                            minimumFractionDigits: 2,
+                                          })}
+                                        </span>
+                                      )}
+                                    <span
+                                      className={`font-bold ${
+                                        typeof product.originalPrice === 'number' &&
+                                        product.originalPrice > product.price
+                                          ? 'text-pink-600'
+                                          : 'text-slate-900'
+                                      }`}
+                                    >
+                                      R$ {product.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                    </span>
+                                  </div>
                                 </div>
                                 <div className="flex items-center justify-between gap-2 mt-1">
                                   <h4 className="text-sm font-bold text-slate-900 line-clamp-1">
@@ -1367,7 +1509,11 @@ export default function AdminDashboardModal({
                                   </span>
                                 </div>
                                 <p className="text-[11px] font-medium text-slate-500 mt-1">
-                                  {product.pickupOnly ? 'Somente retirada no local' : 'Retirada ou entrega'}
+                                  {product.pickupOnly ? 'Somente retirada' : 'Retirada ou entrega'}
+                                  {' · '}
+                                  {product.allowSameDayMultiple === false
+                                    ? '1 reserva/dia'
+                                    : 'Múltiplos horários/dia'}
                                 </p>
                                 <p className="text-xs text-slate-500 mt-1 line-clamp-2 flex-1">
                                   {product.description}
@@ -1941,16 +2087,41 @@ export default function AdminDashboardModal({
                           const fulfillmentLabel = order.fulfillmentType
                             ? FULFILLMENT_TYPE_LABELS[order.fulfillmentType]
                             : null;
+                          const timeRangeText = formatEventTimeRange(
+                            order.eventTime,
+                            order.eventEndTime
+                          );
+                          const hasSlotConflict = Boolean(
+                            order.eventDate &&
+                              (order.status === 'sent_whatsapp' || order.status === 'saved') &&
+                              order.items.some((item) => {
+                                const prod = products.find((p) => p.id === item.id);
+                                const stock = normalizeProductStock(prod?.stock ?? item.stock);
+                                const allowSameDay =
+                                  (prod?.allowSameDayMultiple ?? item.allowSameDayMultiple) !==
+                                  false;
+                                const reservedOthers = getReservedQuantityForSlot(
+                                  activeOrderSlots,
+                                  item.id,
+                                  order.eventDate,
+                                  order.eventTime,
+                                  order.eventEndTime,
+                                  allowSameDay,
+                                  order.id
+                                );
+                                return reservedOthers + item.quantity > stock;
+                              })
+                          );
                           const locationSummary =
                             order.fulfillmentType === 'delivery'
                               ? `Entrega em: ${order.deliveryAddress || 'endereço a combinar'}`
                               : `Retirada no local (${storeSettings.location})`;
                           const whatsappReplyText = encodeURIComponent(
                             order.status === 'confirmed'
-                              ? `Olá ${order.customerName}! Boa notícia: sua reserva na ${storeSettings.storeName}${order.eventDate ? ` para o dia ${order.eventDate}${order.eventTime ? ` às ${order.eventTime}` : ''}` : ''} foi ACEITA! ${locationSummary}${paymentLabel ? ` · Pagamento: ${paymentLabel}` : ''}. Estamos te esperando!`
+                              ? `Olá ${order.customerName}! Boa notícia: sua reserva na ${storeSettings.storeName}${order.eventDate ? ` para o dia ${order.eventDate}${timeRangeText ? ` (${timeRangeText})` : ''}` : ''} foi ACEITA! ${locationSummary}${paymentLabel ? ` · Pagamento: ${paymentLabel}` : ''}. Estamos te esperando!`
                               : order.status === 'rejected'
                                 ? `Olá ${order.customerName}! Sobre seu pedido na ${storeSettings.storeName}${order.eventDate ? ` para ${order.eventDate}` : ''}, infelizmente esse horário ficou indisponível. Podemos escolher outra data ou tema?`
-                                : `Olá ${order.customerName}! Recebemos seu pedido na ${storeSettings.storeName}${order.eventDate ? ` para o dia ${order.eventDate}${order.eventTime ? ` às ${order.eventTime}` : ''}` : ''}.`
+                                : `Olá ${order.customerName}! Recebemos seu pedido na ${storeSettings.storeName}${order.eventDate ? ` para o dia ${order.eventDate}${timeRangeText ? ` (${timeRangeText})` : ''}` : ''}.`
                           );
                           return (
                             <div
@@ -1975,6 +2146,17 @@ export default function AdminDashboardModal({
                                         Cliente pediu aviso
                                       </span>
                                     )}
+                                    {order.eventDate &&
+                                      (isPendingApproval || order.status === 'saved') &&
+                                      (hasSlotConflict ? (
+                                        <span className="text-[10px] font-bold bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded-full">
+                                          Conflito de horário/estoque
+                                        </span>
+                                      ) : (
+                                        <span className="text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">
+                                          Horário livre no dia
+                                        </span>
+                                      ))}
                                   </div>
                                   <p className="text-xs text-slate-500 mt-0.5">
                                     {order.customerEmail}
@@ -1988,10 +2170,10 @@ export default function AdminDashboardModal({
                                         Data: {order.eventDate}
                                       </span>
                                     )}
-                                    {order.eventTime && (
+                                    {timeRangeText && (
                                       <span className="inline-flex items-center gap-1 font-semibold text-slate-800">
                                         <Clock size={12} className="text-pink-500" />
-                                        Horário: {order.eventTime}
+                                        Horário: {timeRangeText}
                                       </span>
                                     )}
                                   </div>

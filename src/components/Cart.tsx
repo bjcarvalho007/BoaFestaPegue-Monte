@@ -34,6 +34,8 @@ import {
 import { getImageUrl } from '../utils/image';
 import {
   getReservedQuantityForSlot,
+  getOccupiedRangesForProductOnDate,
+  formatEventTimeRange,
   normalizeProductStock,
   PAYMENT_METHOD_LABELS,
   FULFILLMENT_TYPE_LABELS,
@@ -54,6 +56,7 @@ interface CartProps {
   onSaveOrder: (details: {
     eventDate?: string;
     eventTime?: string;
+    eventEndTime?: string;
     customerPhone?: string;
     notifyOnAccept?: boolean;
     paymentMethod?: PaymentMethod;
@@ -80,6 +83,7 @@ export default function Cart({
 }: CartProps) {
   const [eventDate, setEventDate] = useState('');
   const [eventTime, setEventTime] = useState('');
+  const [eventEndTime, setEventEndTime] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [notifyOnAccept, setNotifyOnAccept] = useState(true);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pix');
@@ -111,19 +115,42 @@ export default function Cart({
 
   const hasPickupOnlyItem = pickupOnlyItems.length > 0;
   const effectiveFulfillmentType: FulfillmentType = hasPickupOnlyItem ? 'pickup' : fulfillmentType;
+  const isEndTimeInvalid = Boolean(eventTime && eventEndTime && eventEndTime <= eventTime);
 
   const itemAvailability = useMemo(() => {
     const map: Record<
       string,
-      { totalStock: number; reserved: number; available: number; hasConflict: boolean; pickupOnly: boolean }
+      {
+        totalStock: number;
+        reserved: number;
+        available: number;
+        hasConflict: boolean;
+        pickupOnly: boolean;
+        allowSameDayMultiple: boolean;
+        originalPrice?: number;
+        occupiedRanges: Array<{ id: string; start: string; end: string; quantity: number }>;
+      }
     > = {};
 
     for (const item of items) {
       const liveProduct = products.find((p) => p.id === item.id);
       const totalStock = normalizeProductStock(liveProduct?.stock ?? item.stock);
       const pickupOnly = Boolean(liveProduct?.pickupOnly ?? item.pickupOnly);
+      const allowSameDayMultiple =
+        (liveProduct?.allowSameDayMultiple ?? item.allowSameDayMultiple) !== false;
+      const originalPrice = liveProduct?.originalPrice ?? item.originalPrice;
+      const occupiedRanges = eventDate
+        ? getOccupiedRangesForProductOnDate(availabilitySlots, item.id, eventDate)
+        : [];
       const reserved = eventDate
-        ? getReservedQuantityForSlot(availabilitySlots, item.id, eventDate, eventTime)
+        ? getReservedQuantityForSlot(
+            availabilitySlots,
+            item.id,
+            eventDate,
+            eventTime,
+            eventEndTime,
+            allowSameDayMultiple
+          )
         : 0;
       const available = Math.max(0, totalStock - reserved);
       map[item.id] = {
@@ -132,11 +159,14 @@ export default function Cart({
         available,
         hasConflict: item.quantity > available,
         pickupOnly,
+        allowSameDayMultiple,
+        originalPrice,
+        occupiedRanges,
       };
     }
 
     return map;
-  }, [items, products, availabilitySlots, eventDate, eventTime]);
+  }, [items, products, availabilitySlots, eventDate, eventTime, eventEndTime]);
 
   const hasAnyConflict = items.some((item) => itemAvailability[item.id]?.hasConflict);
   const needsDeliveryAddress =
@@ -151,6 +181,7 @@ export default function Cart({
       .join('\n');
 
     const activePhone = customerPhone.trim() || userProfile?.phone || '';
+    const timeRangeText = formatEventTimeRange(eventTime, eventEndTime);
     const locationLine =
       effectiveFulfillmentType === 'delivery'
         ? `Endereço de Entrega / Local: ${deliveryAddress.trim()}`
@@ -160,7 +191,9 @@ export default function Cart({
       userProfile ? `Cliente: ${userProfile.displayName} (${userProfile.email})` : '',
       activePhone ? `Contato para Aviso: ${activePhone}` : '',
       eventDate ? `Data da Festa: ${eventDate}` : '',
-      eventTime ? `Horário: ${eventTime}` : '',
+      timeRangeText
+        ? `${effectiveFulfillmentType === 'pickup' ? 'Retirada / Devolução' : 'Início / Fim'}: ${timeRangeText}`
+        : '',
       `Pagamento: ${PAYMENT_METHOD_LABELS[paymentMethod]}`,
       `Modalidade: ${FULFILLMENT_TYPE_LABELS[effectiveFulfillmentType]}`,
       locationLine,
@@ -196,6 +229,7 @@ export default function Cart({
       await onSaveOrder({
         eventDate,
         eventTime,
+        eventEndTime,
         customerPhone: customerPhone.trim(),
         notifyOnAccept,
         paymentMethod,
@@ -212,8 +246,16 @@ export default function Cart({
   };
 
   const handleBlockedReserveClick = () => {
-    if (!eventDate || !eventTime) {
-      setValidationError('Informe a data e o horário da festa para verificar disponibilidade.');
+    if (!eventDate || !eventTime || !eventEndTime) {
+      setValidationError(
+        'Informe a data, o horário de retirada/início e o horário de fim/devolução.'
+      );
+      return;
+    }
+    if (isEndTimeInvalid) {
+      setValidationError(
+        'O horário de término/devolução precisa ser maior que o horário de retirada/início.'
+      );
       return;
     }
     if (needsDeliveryAddress) {
@@ -222,7 +264,7 @@ export default function Cart({
     }
     if (hasAnyConflict) {
       setValidationError(
-        'Um ou mais kits ultrapassam a quantidade disponível para esta data e horário.'
+        'Um ou mais kits ultrapassam a quantidade disponível para esta data e intervalo de horário.'
       );
       return;
     }
@@ -237,6 +279,8 @@ export default function Cart({
       !userProfile ||
       !eventDate ||
       !eventTime ||
+      !eventEndTime ||
+      isEndTimeInvalid ||
       hasAnyConflict ||
       needsDeliveryAddress
     ) {
@@ -246,6 +290,7 @@ export default function Cart({
     void onSaveOrder({
       eventDate,
       eventTime,
+      eventEndTime,
       customerPhone: customerPhone.trim(),
       notifyOnAccept,
       paymentMethod,
@@ -260,6 +305,8 @@ export default function Cart({
     userProfile &&
       eventDate &&
       eventTime &&
+      eventEndTime &&
+      !isEndTimeInvalid &&
       !hasAnyConflict &&
       !needsDeliveryAddress &&
       items.length > 0
@@ -322,6 +369,8 @@ export default function Cart({
                       available: 1,
                       hasConflict: false,
                       pickupOnly: false,
+                      allowSameDayMultiple: true,
+                      occupiedRanges: [],
                     };
                     return (
                       <div
@@ -361,10 +410,22 @@ export default function Cart({
                             >
                               {eventDate
                                 ? info.available === 0
-                                  ? 'Indisponível para esta data e horário'
-                                  : `${info.available} unidade(s) livre(s) nesta data`
+                                  ? !info.allowSameDayMultiple
+                                    ? 'Reservado para o dia inteiro nesta data'
+                                    : 'Indisponível neste intervalo de horário'
+                                  : eventTime && eventEndTime && !isEndTimeInvalid
+                                    ? `${info.available} unidade(s) livre(s) das ${eventTime} às ${eventEndTime}`
+                                    : !info.allowSameDayMultiple
+                                      ? `${info.available} unidade(s) livre(s) nesta data (1 reserva/dia)`
+                                      : `${info.available} unidade(s) livre(s) — informe início e fim`
                                 : `${info.totalStock} unidade(s) em estoque`}
                             </p>
+                            {eventDate && info.occupiedRanges.length > 0 && info.allowSameDayMultiple && (
+                              <p className="text-[10px] font-medium text-amber-700 mt-0.5 tabular-nums">
+                                Horário(s) ocupado(s) nesta data:{' '}
+                                {info.occupiedRanges.map((r) => `${r.start}–${r.end}`).join(', ')} (livre nos demais)
+                              </p>
+                            )}
                             {info.pickupOnly && (
                               <p className="text-[10px] font-bold text-pink-600 mt-0.5">
                                 Somente retirada no local
@@ -398,12 +459,23 @@ export default function Cart({
                                 <Plus size={12} />
                               </button>
                             </div>
-                            <span className="font-bold text-gray-900 text-sm tabular-nums">
-                              R${' '}
-                              {(item.price * item.quantity).toLocaleString('pt-BR', {
-                                minimumFractionDigits: 2,
-                              })}
-                            </span>
+                            <div className="text-right">
+                              {typeof info.originalPrice === 'number' &&
+                                info.originalPrice > item.price && (
+                                  <span className="block text-[10px] text-gray-400 line-through tabular-nums">
+                                    R${' '}
+                                    {(info.originalPrice * item.quantity).toLocaleString('pt-BR', {
+                                      minimumFractionDigits: 2,
+                                    })}
+                                  </span>
+                                )}
+                              <span className="font-bold text-gray-900 text-sm tabular-nums">
+                                R${' '}
+                                {(item.price * item.quantity).toLocaleString('pt-BR', {
+                                  minimumFractionDigits: 2,
+                                })}
+                              </span>
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -411,8 +483,8 @@ export default function Cart({
                   })}
 
                   <div className="pt-4 border-t border-gray-100 space-y-4">
-                    {/* Data e Horário */}
-                    <div className="grid grid-cols-2 gap-3">
+                    {/* Data e Intervalo de Horário */}
+                    <div className="space-y-3">
                       <div>
                         <label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
                           <Calendar size={11} className="text-pink-500" />
@@ -429,29 +501,63 @@ export default function Cart({
                           className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs outline-none focus:border-pink-400"
                         />
                       </div>
-                      <div>
-                        <label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                          <Clock size={11} className="text-pink-500" />
-                          Horário *
-                        </label>
-                        <input
-                          type="time"
-                          value={eventTime}
-                          onChange={(e) => {
-                            setEventTime(e.target.value);
-                            setValidationError(null);
-                          }}
-                          className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs outline-none focus:border-pink-400"
-                        />
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
+                            <Clock size={11} className="text-pink-500" />
+                            {effectiveFulfillmentType === 'pickup'
+                              ? 'Retirada / Início *'
+                              : 'Início do Evento *'}
+                          </label>
+                          <input
+                            type="time"
+                            value={eventTime}
+                            onChange={(e) => {
+                              setEventTime(e.target.value);
+                              setValidationError(null);
+                            }}
+                            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs outline-none focus:border-pink-400"
+                          />
+                        </div>
+                        <div>
+                          <label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
+                            <Clock size={11} className="text-pink-500" />
+                            {effectiveFulfillmentType === 'pickup'
+                              ? 'Fim / Devolução *'
+                              : 'Fim do Evento *'}
+                          </label>
+                          <input
+                            type="time"
+                            value={eventEndTime}
+                            onChange={(e) => {
+                              setEventEndTime(e.target.value);
+                              setValidationError(null);
+                            }}
+                            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs outline-none focus:border-pink-400"
+                          />
+                        </div>
                       </div>
+                      <p className="text-[10px] text-gray-400 leading-snug">
+                        O horário de término define quando o kit fica livre novamente para outra reserva no mesmo dia.
+                      </p>
                     </div>
+
+                    {isEndTimeInvalid && (
+                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-start gap-2">
+                        <AlertTriangle size={15} className="shrink-0 mt-0.5 text-amber-600" />
+                        <span>
+                          O horário de fim/devolução deve ser depois do horário de retirada/início.
+                        </span>
+                      </div>
+                    )}
 
                     {hasAnyConflict && (
                       <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-start gap-2">
                         <AlertTriangle size={15} className="shrink-0 mt-0.5" />
                         <span>
                           Quantidade indisponível para esta data e horário. Ajuste a quantidade ou
-                          escolha outra data/horário.
+                          escolha outro horário livre.
                         </span>
                       </div>
                     )}
@@ -659,9 +765,11 @@ export default function Cart({
                       ? 'Entrar para Reservar & WhatsApp'
                       : hasAnyConflict
                         ? 'Horário / Estoque Indisponível'
-                        : needsDeliveryAddress
-                          ? 'Informe o Endereço de Entrega'
-                          : 'Informe Data e Hora para Reservar'}
+                        : isEndTimeInvalid
+                          ? 'Corrija o Horário de Término'
+                          : needsDeliveryAddress
+                            ? 'Informe o Endereço de Entrega'
+                            : 'Informe Data, Início e Fim'}
                   </button>
                 )}
               </div>

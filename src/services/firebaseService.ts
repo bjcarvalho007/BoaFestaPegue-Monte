@@ -511,13 +511,23 @@ export function normalizeProductStock(stock?: number): number {
 
 export async function saveProduct(product: Product): Promise<void> {
   const safeImage = normalizeImageForStorage(product.image).slice(0, 400000);
+  const cleanPrice = Math.max(0, Number(product.price) || 0);
+  const rawOriginal =
+    product.originalPrice !== undefined && product.originalPrice !== null
+      ? Number(product.originalPrice)
+      : NaN;
+  const cleanOriginalPrice =
+    !Number.isNaN(rawOriginal) && rawOriginal > cleanPrice ? rawOriginal : null;
+
   await setDoc(doc(db, 'products', product.id), {
     id: product.id.trim().slice(0, 128),
     name: product.name.trim().slice(0, 160),
     description: product.description.trim().slice(0, 1000),
-    price: Math.max(0, Number(product.price) || 0),
+    price: cleanPrice,
+    ...(cleanOriginalPrice !== null ? { originalPrice: cleanOriginalPrice } : {}),
     stock: normalizeProductStock(product.stock),
     pickupOnly: Boolean(product.pickupOnly),
+    allowSameDayMultiple: product.allowSameDayMultiple !== false,
     category: product.category.trim().slice(0, 80) || 'Festa',
     image: safeImage,
     updatedAt: new Date().toISOString(),
@@ -532,13 +542,23 @@ export async function seedInitialProducts(products: Product[]): Promise<void> {
   const batch = writeBatch(db);
   const now = new Date().toISOString();
   for (const product of products) {
+    const cleanPrice = Math.max(0, Number(product.price) || 0);
+    const rawOriginal =
+      product.originalPrice !== undefined && product.originalPrice !== null
+        ? Number(product.originalPrice)
+        : NaN;
+    const cleanOriginalPrice =
+      !Number.isNaN(rawOriginal) && rawOriginal > cleanPrice ? rawOriginal : null;
+
     batch.set(doc(db, 'products', product.id), {
       id: product.id.trim().slice(0, 128),
       name: product.name.trim().slice(0, 160),
       description: product.description.trim().slice(0, 1000),
-      price: Math.max(0, Number(product.price) || 0),
+      price: cleanPrice,
+      ...(cleanOriginalPrice !== null ? { originalPrice: cleanOriginalPrice } : {}),
       stock: normalizeProductStock(product.stock),
       pickupOnly: Boolean(product.pickupOnly),
+      allowSameDayMultiple: product.allowSameDayMultiple !== false,
       category: product.category.trim().slice(0, 80) || 'Festa',
       image: normalizeImageForStorage(product.image).slice(0, 400000),
       updatedAt: now,
@@ -760,17 +780,101 @@ function parseTimeToMinutes(timeStr?: string): number | null {
   return hours * 60 + minutes;
 }
 
+function formatMinutesAsTime(totalMins: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMins)));
+  const hh = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const mm = String(clamped % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export function formatEventTimeRange(start?: string, end?: string): string {
+  const s = start?.trim();
+  const e = end?.trim();
+  if (s && e) return `${s} às ${e}`;
+  return s || e || '';
+}
+
+export function getOccupiedRangesForProductOnDate(
+  slots: AvailabilitySlot[],
+  productId: string,
+  eventDate?: string,
+  excludeSlotId?: string
+): Array<{ id: string; start: string; end: string; quantity: number; isFullDayFallback: boolean }> {
+  const cleanDate = (eventDate || '').trim();
+  if (!cleanDate) return [];
+
+  const ranges: Array<{
+    id: string;
+    start: string;
+    end: string;
+    quantity: number;
+    isFullDayFallback: boolean;
+  }> = [];
+
+  for (const slot of slots) {
+    if (excludeSlotId && slot.id === excludeSlotId) continue;
+    if (slot.status !== 'sent_whatsapp' && slot.status !== 'confirmed') continue;
+    if ((slot.eventDate || '').trim() !== cleanDate) continue;
+
+    let qty = 0;
+    for (const item of slot.items || []) {
+      if (item.id === productId) {
+        qty += Math.max(0, Number(item.quantity) || 0);
+      }
+    }
+    if (qty <= 0) continue;
+
+    const startMins = parseTimeToMinutes(slot.eventTime);
+    if (startMins === null) {
+      ranges.push({
+        id: slot.id,
+        start: '00:00',
+        end: '23:59',
+        quantity: qty,
+        isFullDayFallback: true,
+      });
+      continue;
+    }
+
+    const parsedEnd = parseTimeToMinutes(slot.eventEndTime);
+    const endMins =
+      parsedEnd !== null && parsedEnd > startMins
+        ? parsedEnd
+        : Math.min(24 * 60, startMins + 240);
+
+    ranges.push({
+      id: slot.id,
+      start: formatMinutesAsTime(startMins),
+      end: formatMinutesAsTime(endMins),
+      quantity: qty,
+      isFullDayFallback: false,
+    });
+  }
+
+  return ranges.sort((a, b) => a.start.localeCompare(b.start));
+}
+
 export function getReservedQuantityForSlot(
   slots: AvailabilitySlot[],
   productId: string,
   eventDate?: string,
   eventTime?: string,
+  eventEndTime?: string,
+  allowSameDayMultiple: boolean = true,
   excludeSlotId?: string
 ): number {
   const cleanDate = (eventDate || '').trim();
   if (!cleanDate) return 0;
 
-  const targetMins = parseTimeToMinutes(eventTime);
+  const targetStart = parseTimeToMinutes(eventTime);
+  const parsedTargetEnd = parseTimeToMinutes(eventEndTime);
+  const targetEnd =
+    targetStart !== null
+      ? parsedTargetEnd !== null && parsedTargetEnd > targetStart
+        ? parsedTargetEnd
+        : Math.min(24 * 60, targetStart + 240)
+      : null;
+
   let reserved = 0;
 
   for (const slot of slots) {
@@ -778,18 +882,42 @@ export function getReservedQuantityForSlot(
     if (slot.status !== 'sent_whatsapp' && slot.status !== 'confirmed') continue;
     if ((slot.eventDate || '').trim() !== cleanDate) continue;
 
-    const slotMins = parseTimeToMinutes(slot.eventTime);
-    const timeOverlaps =
-      targetMins === null ||
-      slotMins === null ||
-      Math.abs(slotMins - targetMins) < 240;
-
-    if (!timeOverlaps) continue;
-
+    let slotQty = 0;
     for (const item of slot.items || []) {
       if (item.id === productId) {
-        reserved += Math.max(0, Number(item.quantity) || 0);
+        slotQty += Math.max(0, Number(item.quantity) || 0);
       }
+    }
+    if (slotQty <= 0) continue;
+
+    if (!allowSameDayMultiple) {
+      reserved += slotQty;
+      continue;
+    }
+
+    const slotStart = parseTimeToMinutes(slot.eventTime);
+    const parsedSlotEnd = parseTimeToMinutes(slot.eventEndTime);
+    const slotEnd =
+      slotStart !== null
+        ? parsedSlotEnd !== null && parsedSlotEnd > slotStart
+          ? parsedSlotEnd
+          : Math.min(24 * 60, slotStart + 240)
+        : null;
+
+    if (targetStart === null || targetEnd === null) {
+      if (slotStart === null || slotEnd === null) {
+        reserved += slotQty;
+      }
+      continue;
+    }
+
+    const timeOverlaps =
+      slotStart === null ||
+      slotEnd === null ||
+      (targetStart < slotEnd && slotStart < targetEnd);
+
+    if (timeOverlaps) {
+      reserved += slotQty;
     }
   }
 
@@ -834,6 +962,7 @@ export async function saveOrder(
   const createdAt = new Date().toISOString();
   const cleanEventDate = order.eventDate?.trim().slice(0, 40) || '';
   const cleanEventTime = order.eventTime?.trim().slice(0, 20) || '';
+  const cleanEventEndTime = order.eventEndTime?.trim().slice(0, 20) || '';
   const cleanPhone = order.customerPhone?.trim().slice(0, 30) || '';
   const cleanAddress = order.deliveryAddress?.trim().slice(0, 240) || '';
   const payload = {
@@ -849,6 +978,7 @@ export async function saveOrder(
     total: Number(order.total) || 0,
     ...(cleanEventDate ? { eventDate: cleanEventDate } : {}),
     ...(cleanEventTime ? { eventTime: cleanEventTime } : {}),
+    ...(cleanEventEndTime ? { eventEndTime: cleanEventEndTime } : {}),
     ...(order.notes ? { notes: order.notes.slice(0, 500) } : {}),
     status: order.status,
     createdAt,
@@ -862,6 +992,7 @@ export async function saveOrder(
         userId: order.userId,
         eventDate: cleanEventDate,
         ...(cleanEventTime ? { eventTime: cleanEventTime } : {}),
+        ...(cleanEventEndTime ? { eventEndTime: cleanEventEndTime } : {}),
         items: order.items.slice(0, 50).map((item) => ({
           id: item.id,
           quantity: Math.max(1, Number(item.quantity) || 1),
@@ -982,6 +1113,7 @@ export async function updateOrderStatus(order: SavedOrder, status: OrderStatus):
         userId: order.userId,
         eventDate: order.eventDate,
         ...(order.eventTime ? { eventTime: order.eventTime } : {}),
+        ...(order.eventEndTime ? { eventEndTime: order.eventEndTime } : {}),
         items: order.items.slice(0, 50).map((item) => ({
           id: item.id,
           quantity: Math.max(1, Number(item.quantity) || 1),

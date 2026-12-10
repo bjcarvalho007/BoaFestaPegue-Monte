@@ -8,10 +8,12 @@ export interface Product {
   name: string;
   description: string;
   price: number;
+  originalPrice?: number;
   category: string;
   image: string;
   stock?: number;
   pickupOnly?: boolean;
+  allowSameDayMultiple?: boolean;
   updatedAt?: string;
 }
 
@@ -82,6 +84,7 @@ export interface SavedOrder {
   total: number;
   eventDate?: string;
   eventTime?: string;
+  eventEndTime?: string;
   notes?: string;
   status: OrderStatus;
   createdAt: string;
@@ -97,6 +100,7 @@ export interface AvailabilitySlot {
   userId: string;
   eventDate: string;
   eventTime?: string;
+  eventEndTime?: string;
   items: AvailabilityItem[];
   status: OrderStatus;
   createdAt: string;

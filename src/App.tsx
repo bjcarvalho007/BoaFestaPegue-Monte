@@ -466,6 +466,7 @@ export default function App() {
   const handleSaveOrder = async ({
     eventDate,
     eventTime,
+    eventEndTime,
     customerPhone,
     notifyOnAccept,
     paymentMethod,
@@ -476,6 +477,7 @@ export default function App() {
   }: {
     eventDate?: string;
     eventTime?: string;
+    eventEndTime?: string;
     customerPhone?: string;
     notifyOnAccept?: boolean;
     paymentMethod?: PaymentMethod;
@@ -502,6 +504,7 @@ export default function App() {
           total,
           eventDate,
           eventTime,
+          eventEndTime,
           notes,
           status,
         },
@@ -523,6 +526,7 @@ export default function App() {
             total,
             eventDate,
             eventTime,
+            eventEndTime,
             notes,
             status,
             createdAt: new Date().toISOString(),
