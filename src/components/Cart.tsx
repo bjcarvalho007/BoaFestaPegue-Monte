@@ -50,6 +50,7 @@ export default function Cart({
 
     const extraInfo = [
       userProfile ? `Cliente: ${userProfile.displayName} (${userProfile.email})` : '',
+      userProfile?.phone ? `WhatsApp do Cliente: ${userProfile.phone}` : '',
       eventDate ? `Data da Festa: ${eventDate}` : '',
       notes ? `Observações: ${notes}` : '',
     ]

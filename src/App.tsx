@@ -15,10 +15,12 @@ import ReviewForm from './components/ReviewForm';
 import ImageModal from './components/ImageModal';
 import AuthModal from './components/AuthModal';
 import ClientOrdersModal from './components/ClientOrdersModal';
-import AdminDashboardModal from './components/AdminDashboardModal';
+import ClientProfileModal from './components/ClientProfileModal';
+import AdminDashboardModal, { AdminTab } from './components/AdminDashboardModal';
 import { PRODUCTS, REVIEWS } from './data/mockData';
 import { Product, CartItem, Review, StoreSettings, SavedOrder, UserProfile } from './types';
-import { getImageUrl } from './utils/image';
+import { getImageUrl, getGoogleDriveFallbackUrl } from './utils/image';
+import { sanitizeExternalUrl, sanitizeMailtoEmail } from './utils/security';
 import { auth } from './firebase';
 import {
   DEFAULT_STORE_SETTINGS,
@@ -30,12 +32,13 @@ import {
   addReviewToFirestore,
   subscribeToUserOrders,
   subscribeToAllOrders,
+  subscribeToAllUsers,
   saveOrder,
   deleteOrder,
   loadUserCart,
   saveUserCart,
 } from './services/firebaseService';
-import { ArrowRight, Sparkles, Instagram, Mail, MapPin, Check } from 'lucide-react';
+import { ArrowRight, Sparkles, Instagram, Mail, MapPin, Check, Pencil } from 'lucide-react';
 
 export default function App() {
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
@@ -52,11 +55,15 @@ export default function App() {
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [userOrders, setUserOrders] = useState<SavedOrder[]>([]);
   const [allOrders, setAllOrders] = useState<SavedOrder[]>([]);
+  const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
 
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [authModalSubtitle, setAuthModalSubtitle] = useState<string | undefined>(undefined);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isOrdersModalOpen, setIsOrdersModalOpen] = useState(false);
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
+  const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>('products');
   const [adminEditingProduct, setAdminEditingProduct] = useState<Product | null>(null);
   const [previewImage, setPreviewImage] = useState<{ src: string; alt: string } | null>(null);
   const [appToast, setAppToast] = useState<string | null>(null);
@@ -81,6 +88,7 @@ export default function App() {
         setUserProfile(null);
         setUserOrders([]);
         setAllOrders([]);
+        setAllUsers([]);
         hasLoadedCartForUid.current = null;
       }
       setAuthReady(true);
@@ -143,9 +151,11 @@ export default function App() {
 
   useEffect(() => {
     if (!authReady || !isAdmin) return;
-    const unsubAll = subscribeToAllOrders(setAllOrders, handlePermissionDenied);
+    const unsubAllOrders = subscribeToAllOrders(setAllOrders, handlePermissionDenied);
+    const unsubAllUsers = subscribeToAllUsers(setAllUsers, handlePermissionDenied);
     return () => {
-      unsubAll();
+      unsubAllOrders();
+      unsubAllUsers();
     };
   }, [authReady, isAdmin]);
 
@@ -169,6 +179,10 @@ export default function App() {
   );
 
   const categories = storeSettings.categories.length > 0 ? storeSettings.categories : ['Todos'];
+  const howItWorksSteps =
+    storeSettings.howItWorksSteps && storeSettings.howItWorksSteps.length > 0
+      ? storeSettings.howItWorksSteps
+      : DEFAULT_STORE_SETTINGS.howItWorksSteps || [];
 
   const filteredProducts = useMemo(() => {
     return products.filter((product) => {
@@ -234,6 +248,7 @@ export default function App() {
           userId: userProfile.uid,
           customerName: userProfile.displayName,
           customerEmail: userProfile.email,
+          customerPhone: userProfile.phone,
           items: cartItems,
           total,
           eventDate,
@@ -249,6 +264,7 @@ export default function App() {
             userId: userProfile.uid,
             customerName: userProfile.displayName,
             customerEmail: userProfile.email,
+            customerPhone: userProfile.phone,
             items: cartItems,
             total,
             eventDate,
@@ -287,6 +303,12 @@ export default function App() {
     showToast('Você saiu da sua conta.');
   };
 
+  const openAdminTab = (tab: AdminTab) => {
+    setAdminEditingProduct(null);
+    setAdminInitialTab(tab);
+    setIsAdminModalOpen(true);
+  };
+
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col font-sans">
       <Navbar
@@ -298,12 +320,13 @@ export default function App() {
         onCartClick={() => setIsCartOpen(true)}
         onSearch={setSearchQuery}
         userProfile={userProfile}
-        onOpenAuth={() => setIsAuthModalOpen(true)}
-        onOpenOrders={() => setIsOrdersModalOpen(true)}
-        onOpenAdmin={() => {
-          setAdminEditingProduct(null);
-          setIsAdminModalOpen(true);
+        onOpenAuth={() => {
+          setAuthModalSubtitle(undefined);
+          setIsAuthModalOpen(true);
         }}
+        onOpenProfile={() => setIsProfileModalOpen(true)}
+        onOpenOrders={() => setIsOrdersModalOpen(true)}
+        onOpenAdmin={() => openAdminTab('overview')}
         onLogout={() => void handleLogout()}
       />
 
@@ -324,6 +347,17 @@ export default function App() {
       <main className="flex-1">
         <section className="relative min-h-[600px] lg:min-h-[85vh] flex items-center overflow-hidden bg-white">
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_70%_50%,rgba(244,114,182,0.08),transparent_50%)]" />
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => openAdminTab('store')}
+              className="absolute top-4 right-4 sm:top-6 sm:right-6 z-20 flex items-center gap-1.5 bg-black/85 hover:bg-pink-500 text-white px-3.5 py-2 rounded-full text-[10px] font-bold uppercase tracking-wider shadow-lg transition-colors"
+            >
+              <Pencil size={12} />
+              Editar Capa &amp; Textos
+            </button>
+          )}
 
           <div className="max-w-7xl mx-auto w-full grid lg:grid-cols-2 gap-8 lg:gap-16 items-center px-4 sm:px-6 md:px-12 relative z-10 py-8 md:py-16 lg:py-24">
             <motion.div
@@ -380,19 +414,33 @@ export default function App() {
             >
               <div className="absolute inset-6 sm:inset-0 bg-pink-100/50 rounded-[2rem] md:rounded-[4rem] rotate-3 -z-10" />
               <img
+                key={storeSettings.heroImage}
                 src={getImageUrl(storeSettings.heroImage)}
                 alt={`Decoração ${storeSettings.storeName}`}
                 className="w-full h-full object-cover rounded-[2rem] md:rounded-[4rem] shadow-3xl grayscale-[20%] hover:grayscale-0 transition-all duration-700"
                 referrerPolicy="no-referrer"
+                onError={(e) => {
+                  const target = e.target as HTMLImageElement;
+                  const attempt = Number(target.dataset.driveAttempt || '0') + 1;
+                  const alt = getGoogleDriveFallbackUrl(storeSettings.heroImage, attempt);
+                  if (alt) {
+                    target.dataset.driveAttempt = String(attempt);
+                    target.src = alt;
+                  }
+                }}
               />
               <div className="absolute -bottom-6 -left-6 bg-white p-6 rounded-3xl shadow-xl hidden xl:block">
                 <div className="flex items-center gap-4">
                   <div className="w-10 h-10 bg-pink-500 rounded-full flex items-center justify-center text-white font-bold text-sm">
-                    10+
+                    {storeSettings.heroStatsNumber || '10+'}
                   </div>
                   <div>
-                    <p className="font-bold text-[10px] uppercase">Anos de Festa</p>
-                    <p className="text-[9px] text-gray-400">Tradição em realizar sonhos</p>
+                    <p className="font-bold text-[10px] uppercase">
+                      {storeSettings.heroStatsTitle || 'Anos de Festa'}
+                    </p>
+                    <p className="text-[9px] text-gray-400">
+                      {storeSettings.heroStatsSubtitle || 'Tradição em realizar sonhos'}
+                    </p>
                   </div>
                 </div>
               </div>
@@ -428,10 +476,10 @@ export default function App() {
         <section className="max-w-7xl mx-auto pt-16 md:pt-24 px-4 sm:px-6 md:px-12 pb-16">
           <div className="text-center mb-12 md:mb-16">
             <h2 className="text-3xl md:text-5xl font-display font-bold tracking-tight uppercase mb-4">
-              Escolha seu Tema
+              {storeSettings.catalogTitle || 'Escolha seu Tema'}
             </h2>
             <p className="text-gray-400 text-[10px] md:text-xs font-bold uppercase tracking-[0.2em]">
-              Kits completos prontos para a sua festa
+              {storeSettings.catalogSubtitle || 'Kits completos prontos para a sua festa'}
             </p>
             <div className="w-12 md:w-16 h-1 bg-pink-500 mx-auto mt-6 rounded-full" />
           </div>
@@ -446,6 +494,7 @@ export default function App() {
                   onImageClick={(src, alt) => setPreviewImage({ src, alt })}
                   isAdmin={isAdmin}
                   onEditClick={(prod) => {
+                    setAdminInitialTab('products');
                     setAdminEditingProduct(prod);
                     setIsAdminModalOpen(true);
                   }}
@@ -472,23 +521,28 @@ export default function App() {
           )}
         </section>
 
-        <section id="como-funciona" className="bg-white py-16 md:py-24 px-4 sm:px-12">
+        <section id="como-funciona" className="bg-white py-16 md:py-24 px-4 sm:px-12 relative">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => openAdminTab('store')}
+              className="absolute top-6 right-6 flex items-center gap-1.5 bg-gray-100 hover:bg-pink-500 hover:text-white text-gray-700 px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider transition-colors"
+            >
+              <Pencil size={11} />
+              Editar Passos
+            </button>
+          )}
           <div className="max-w-7xl mx-auto text-center mb-12 md:mb-16 px-4">
             <h2 className="text-3xl md:text-4xl font-display font-bold tracking-tight uppercase mb-4 text-gray-900">
-              Como Funciona
+              {storeSettings.howItWorksTitle || 'Como Funciona'}
             </h2>
             <p className="text-gray-400 text-[10px] md:text-xs font-bold uppercase tracking-[0.3em]">
-              Locação simples e sem complicação
+              {storeSettings.howItWorksSubtitle || 'Locação simples e sem complicação'}
             </p>
           </div>
 
           <div className="max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 md:gap-12">
-            {[
-              { step: '01', title: 'Escolha', desc: 'Navegue pelos temas e selecione o kit perfeito para sua celebração.' },
-              { step: '02', title: 'Reserve', desc: 'Reserve o kit com antecedência para garantir a data da sua festa.' },
-              { step: '03', title: 'Retire', desc: 'Retire o kit completo e limpo em nosso ponto de entrega.' },
-              { step: '04', title: 'Celebre', desc: 'Monte do seu jeito e aproveite momentos inesquecíveis!' },
-            ].map((item, idx) => (
+            {howItWorksSteps.map((item, idx) => (
               <div
                 key={idx}
                 className="relative p-6 md:p-8 bg-gray-50 rounded-[2rem] md:rounded-[2.5rem] border border-gray-100 hover:border-pink-200 transition-colors group"
@@ -508,7 +562,17 @@ export default function App() {
         </section>
 
         <div id="depoimentos">
-          <Testimonials reviews={reviews} onAddFeedback={() => setIsReviewModalOpen(true)} />
+          <Testimonials
+            reviews={reviews}
+            onAddFeedback={() => {
+              if (!userProfile) {
+                setAuthModalSubtitle('Entre na sua conta para publicar um depoimento.');
+                setIsAuthModalOpen(true);
+                return;
+              }
+              setIsReviewModalOpen(true);
+            }}
+          />
         </div>
       </main>
 
@@ -528,7 +592,8 @@ export default function App() {
               </span>
             </div>
             <p className="mt-4 text-sm md:text-base text-gray-400 max-w-xs leading-relaxed font-light">
-              Soluções criativas e elegantes para tornar sua festa inesquecível. Praticidade que encanta.
+              {storeSettings.footerDescription ||
+                'Soluções criativas e elegantes para tornar sua festa inesquecível. Praticidade que encanta.'}
             </p>
           </div>
 
@@ -538,19 +603,21 @@ export default function App() {
             </h4>
             <div className="flex gap-4 md:gap-6">
               <a
-                href={storeSettings.instagramUrl}
+                href={sanitizeExternalUrl(storeSettings.instagramUrl, '#')}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="w-14 h-14 bg-gray-50 rounded-2xl flex items-center justify-center text-gray-400 hover:text-pink-500 hover:bg-pink-50 transition-all duration-300 border border-gray-100 shadow-sm hover:shadow-pink-100"
               >
                 <Instagram size={24} />
               </a>
-              <a
-                href={`mailto:${storeSettings.contactEmail}`}
-                className="w-14 h-14 bg-gray-50 rounded-2xl flex items-center justify-center text-gray-400 hover:text-gray-900 hover:bg-gray-100 transition-all duration-300 border border-gray-100 shadow-sm"
-              >
-                <Mail size={24} />
-              </a>
+              {sanitizeMailtoEmail(storeSettings.contactEmail) && (
+                <a
+                  href={`mailto:${sanitizeMailtoEmail(storeSettings.contactEmail)}`}
+                  className="w-14 h-14 bg-gray-50 rounded-2xl flex items-center justify-center text-gray-400 hover:text-gray-900 hover:bg-gray-100 transition-all duration-300 border border-gray-100 shadow-sm"
+                >
+                  <Mail size={24} />
+                </a>
+              )}
             </div>
           </div>
 
@@ -563,7 +630,7 @@ export default function App() {
             </p>
             <p className="text-xl font-black tracking-tighter text-gray-900">B.J.C</p>
             <p className="mt-8 text-[10px] text-gray-300 font-medium uppercase tracking-[0.2em]">
-              © 2024 TODOS OS DIREITOS RESERVADOS
+              {storeSettings.footerCopyright || '© 2024 TODOS OS DIREITOS RESERVADOS'}
             </p>
           </div>
         </div>
@@ -598,8 +665,29 @@ export default function App() {
 
       <AuthModal
         isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
+        onClose={() => {
+          setIsAuthModalOpen(false);
+          setAuthModalSubtitle(undefined);
+        }}
+        subtitle={authModalSubtitle}
         onSuccess={() => showToast('Login realizado com sucesso!')}
+      />
+
+      <ClientProfileModal
+        isOpen={isProfileModalOpen}
+        onClose={() => setIsProfileModalOpen(false)}
+        userProfile={userProfile}
+        onProfileUpdated={(updated) => {
+          setUserProfile(updated);
+          showToast('Perfil atualizado!');
+        }}
+        onAccountDeleted={() => {
+          setUserProfile(null);
+          setUserOrders([]);
+          setCartItems([]);
+          showToast('Sua conta foi excluída.');
+        }}
+        onOpenOrders={() => setIsOrdersModalOpen(true)}
       />
 
       <ClientOrdersModal
@@ -623,7 +711,10 @@ export default function App() {
           storeSettings={storeSettings}
           orders={allOrders}
           reviews={reviews}
+          users={allUsers}
+          currentAdmin={userProfile}
           initialEditingProduct={adminEditingProduct}
+          initialTab={adminInitialTab}
         />
       )}
     </div>

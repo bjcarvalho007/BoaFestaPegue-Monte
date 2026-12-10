@@ -27,22 +27,27 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() && (
-        (request.auth.token.email_verified == true && (
+        (('email_verified' in request.auth.token) &&
+          request.auth.token.email_verified == true &&
+          ('email' in request.auth.token) && (
           request.auth.token.email == 'bjcarvalho007@gmail.com' ||
           request.auth.token.email == 'miriankelly.8@gmail.com'
         )) ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          ('role' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) &&
           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
       );
     }
 
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'phone', 'address', 'photoURL', 'role', 'createdAt', 'updatedAt']) &&
         data.uid == userId &&
         data.email is string && data.email.size() <= 200 &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
-        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1000)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 400000)) &&
         data.role in ['admin', 'client'] &&
         data.createdAt is string && data.createdAt.size() <= 64 &&
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
@@ -65,21 +70,27 @@ service cloud.firestore {
         data.keys().hasOnly([
           'storeName', 'storeSubtitle', 'heroBadge', 'heroTitleLine1',
           'heroTitleLine2', 'heroTitleHighlight', 'heroDescription', 'heroImage',
-          'location', 'whatsappNumber', 'contactEmail', 'instagramUrl', 'categories'
+          'heroStatsNumber', 'heroStatsTitle', 'heroStatsSubtitle',
+          'catalogTitle', 'catalogSubtitle', 'howItWorksTitle', 'howItWorksSubtitle',
+          'howItWorksSteps', 'location', 'whatsappNumber', 'contactEmail',
+          'instagramUrl', 'footerDescription', 'footerCopyright', 'categories'
         ]) &&
         data.storeName is string && data.storeName.size() <= 100 &&
         data.location is string && data.location.size() <= 120 &&
         data.whatsappNumber is string && data.whatsappNumber.size() <= 30 &&
         data.contactEmail is string && data.contactEmail.size() <= 200 &&
+        (!('heroImage' in data) || (data.heroImage is string && data.heroImage.size() <= 400000)) &&
+        (!('howItWorksSteps' in data) || (data.howItWorksSteps is list && data.howItWorksSteps.size() <= 8)) &&
         (!('categories' in data) || (data.categories is list && data.categories.size() <= 20));
     }
 
     function isValidOrder(data) {
       return data.keys().hasAll(['userId', 'customerName', 'customerEmail', 'items', 'total', 'status', 'createdAt']) &&
-        data.keys().hasOnly(['userId', 'customerName', 'customerEmail', 'items', 'total', 'eventDate', 'notes', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'customerName', 'customerEmail', 'customerPhone', 'items', 'total', 'eventDate', 'notes', 'status', 'createdAt']) &&
         data.userId is string && data.userId.size() <= 128 &&
         data.customerName is string && data.customerName.size() <= 120 &&
         data.customerEmail is string && data.customerEmail.size() <= 200 &&
+        (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 30)) &&
         data.items is list && data.items.size() >= 1 && data.items.size() <= 50 &&
         data.total is number && data.total >= 0 &&
         (!('eventDate' in data) || (data.eventDate is string && data.eventDate.size() <= 40)) &&
@@ -110,17 +121,21 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(userId) && isOwner(userId) && isValidUserProfile(incoming(), userId) && (
+        !('email' in request.auth.token) || incoming().email == request.auth.token.email
+      ) && (
         incoming().role == 'client' || isAdmin()
       );
       allow update: if isValidId(userId) && isValidUserProfile(incoming(), userId) && (
         isAdmin() || (
           isOwner(userId) &&
+          resource != null &&
           incoming().role == existing().role &&
+          incoming().email == existing().email &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'address', 'photoURL', 'updatedAt'])
         )
       );
-      allow delete: if isValidId(userId) && isAdmin();
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
     match /products/{productId} {
@@ -138,19 +153,24 @@ service cloud.firestore {
     }
 
     match /orders/{orderId} {
-      allow get: if isValidId(orderId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isValidId(orderId) && isSignedIn() && isValidOrder(incoming()) && incoming().userId == request.auth.uid;
+      allow get: if isValidId(orderId) && isSignedIn() && (isAdmin() || (resource != null && existing().userId == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow create: if isValidId(orderId) && isSignedIn() && isValidOrder(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        (incoming().status in ['saved', 'sent_whatsapp'] || isAdmin());
       allow update: if isValidId(orderId) && isValidOrder(incoming()) && (
         isAdmin() || (
           isSignedIn() &&
+          resource != null &&
           existing().userId == request.auth.uid &&
+          !(existing().status in ['confirmed', 'completed']) &&
+          incoming().status in ['saved', 'sent_whatsapp'] &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'eventDate', 'notes'])
         )
       );
-      allow delete: if isValidId(orderId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(orderId) && isSignedIn() && (isAdmin() || (resource != null && existing().userId == request.auth.uid));
     }
 
     match /carts/{userId} {
@@ -163,8 +183,8 @@ service cloud.firestore {
     match /reviews/{reviewId} {
       allow get: if isValidId(reviewId);
       allow list: if true;
-      allow create: if isValidId(reviewId) && isValidReview(incoming()) && (
-        !('userId' in incoming()) || (isSignedIn() && incoming().userId == request.auth.uid)
+      allow create: if isValidId(reviewId) && isSignedIn() && isValidReview(incoming()) && (
+        isAdmin() || ('userId' in incoming() && incoming().userId == request.auth.uid)
       );
       allow update: if isValidId(reviewId) && isAdmin() && isValidReview(incoming());
       allow delete: if isValidId(reviewId) && isAdmin();

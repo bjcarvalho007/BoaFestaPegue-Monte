@@ -19,6 +19,8 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile } from '../types';
+import { getImageUrl } from '../utils/image';
+import { sanitizeExternalUrl, sanitizeMailtoEmail } from '../utils/security';
 
 interface NavbarProps {
   storeName: string;
@@ -30,6 +32,7 @@ interface NavbarProps {
   onSearch: (query: string) => void;
   userProfile: UserProfile | null;
   onOpenAuth: () => void;
+  onOpenProfile: () => void;
   onOpenOrders: () => void;
   onOpenAdmin: () => void;
   onLogout: () => void;
@@ -45,14 +48,18 @@ export default function Navbar({
   onSearch,
   userProfile,
   onOpenAuth,
+  onOpenProfile,
   onOpenOrders,
   onOpenAdmin,
   onLogout,
 }: NavbarProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
+  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
 
   const isAdmin = userProfile?.role === 'admin';
+  const safeInstagramUrl = sanitizeExternalUrl(instagramUrl, '#');
+  const safeEmail = sanitizeMailtoEmail(contactEmail);
 
   return (
     <header className="sticky top-0 z-50 w-full font-sans">
@@ -102,10 +109,7 @@ export default function Navbar({
           <div className="flex items-center gap-2 md:gap-3">
             <button
               className="xl:hidden p-2 text-gray-600 hover:bg-gray-100 rounded-full transition-colors"
-              onClick={() => {
-                const query = prompt('Buscar tema:');
-                if (query !== null) onSearch(query);
-              }}
+              onClick={() => setIsMobileSearchOpen((prev) => !prev)}
               aria-label="Buscar"
             >
               <Search size={20} />
@@ -137,7 +141,7 @@ export default function Navbar({
                 >
                   {userProfile.photoURL ? (
                     <img
-                      src={userProfile.photoURL}
+                      src={getImageUrl(userProfile.photoURL)}
                       alt={userProfile.displayName}
                       className="w-7 h-7 rounded-full object-cover"
                       referrerPolicy="no-referrer"
@@ -191,6 +195,17 @@ export default function Navbar({
                         <button
                           onClick={() => {
                             setIsAccountMenuOpen(false);
+                            onOpenProfile();
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 rounded-xl transition-colors"
+                        >
+                          <UserIcon size={15} />
+                          Meu Perfil &amp; Senha
+                        </button>
+
+                        <button
+                          onClick={() => {
+                            setIsAccountMenuOpen(false);
                             onOpenOrders();
                           }}
                           className="w-full flex items-center gap-2.5 px-3 py-2.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 rounded-xl transition-colors"
@@ -233,6 +248,34 @@ export default function Navbar({
           </div>
         </div>
       </nav>
+
+      <AnimatePresence>
+        {isMobileSearchOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            className="xl:hidden bg-white border-b border-gray-100 px-4 py-3 flex items-center gap-2"
+          >
+            <Search size={16} className="text-gray-400 shrink-0" />
+            <input
+              type="text"
+              autoFocus
+              placeholder="Buscar tema..."
+              onChange={(e) => onSearch(e.target.value)}
+              className="flex-1 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs outline-none focus:border-pink-300"
+            />
+            <button
+              type="button"
+              onClick={() => setIsMobileSearchOpen(false)}
+              className="p-1.5 text-gray-400 hover:text-gray-700"
+              aria-label="Fechar busca"
+            >
+              <X size={16} />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {isMenuOpen && (
@@ -298,6 +341,16 @@ export default function Navbar({
                       <button
                         onClick={() => {
                           setIsMenuOpen(false);
+                          onOpenProfile();
+                        }}
+                        className="w-full flex items-center justify-center gap-2 bg-gray-100 text-gray-900 py-3.5 rounded-2xl text-xs font-bold uppercase tracking-wider"
+                      >
+                        <UserIcon size={16} />
+                        Meu Perfil &amp; Senha
+                      </button>
+                      <button
+                        onClick={() => {
+                          setIsMenuOpen(false);
                           onOpenOrders();
                         }}
                         className="w-full flex items-center justify-center gap-2 bg-gray-100 text-gray-900 py-3.5 rounded-2xl text-xs font-bold uppercase tracking-wider"
@@ -322,12 +375,14 @@ export default function Navbar({
 
               <div className="mt-auto pt-8 border-t border-gray-100 italic">
                 <div className="flex justify-center gap-6 mb-6">
-                  <a href={instagramUrl} target="_blank" rel="noopener noreferrer" className="text-gray-400 hover:text-pink-500 transition-colors">
+                  <a href={safeInstagramUrl} target="_blank" rel="noopener noreferrer" className="text-gray-400 hover:text-pink-500 transition-colors">
                     <Instagram size={20} />
                   </a>
-                  <a href={`mailto:${contactEmail}`} className="text-gray-400 hover:text-black transition-colors">
-                    <Mail size={20} />
-                  </a>
+                  {safeEmail && (
+                    <a href={`mailto:${safeEmail}`} className="text-gray-400 hover:text-black transition-colors">
+                      <Mail size={20} />
+                    </a>
+                  )}
                 </div>
                 <p className="text-[9px] text-gray-400 uppercase tracking-widest font-bold text-center">
                   {storeName} - {storeSubtitle}

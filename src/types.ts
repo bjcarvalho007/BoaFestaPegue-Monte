@@ -26,6 +26,12 @@ export interface Review {
   userId?: string;
 }
 
+export interface HowItWorksStep {
+  step: string;
+  title: string;
+  desc: string;
+}
+
 export interface StoreSettings {
   storeName: string;
   storeSubtitle: string;
@@ -35,10 +41,20 @@ export interface StoreSettings {
   heroTitleHighlight: string;
   heroDescription: string;
   heroImage: string;
+  heroStatsNumber?: string;
+  heroStatsTitle?: string;
+  heroStatsSubtitle?: string;
+  catalogTitle?: string;
+  catalogSubtitle?: string;
+  howItWorksTitle?: string;
+  howItWorksSubtitle?: string;
+  howItWorksSteps?: HowItWorksStep[];
   location: string;
   whatsappNumber: string;
   contactEmail: string;
   instagramUrl: string;
+  footerDescription?: string;
+  footerCopyright?: string;
   categories: string[];
 }
 
@@ -49,6 +65,7 @@ export interface SavedOrder {
   userId: string;
   customerName: string;
   customerEmail: string;
+  customerPhone?: string;
   items: CartItem[];
   total: number;
   eventDate?: string;
@@ -63,6 +80,8 @@ export interface UserProfile {
   uid: string;
   email: string;
   displayName: string;
+  phone?: string;
+  address?: string;
   photoURL?: string;
   role: UserRole;
   createdAt: string;

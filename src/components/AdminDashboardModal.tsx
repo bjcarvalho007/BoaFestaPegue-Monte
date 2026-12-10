@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState, useEffect, FormEvent } from 'react';
+import { useState, useEffect, useMemo, FormEvent } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   X,
@@ -16,24 +16,48 @@ import {
   Sliders,
   ShoppingBag,
   MessageSquare,
+  Users,
   Check,
   RefreshCw,
   AlertTriangle,
   Link as LinkIcon,
+  Shield,
+  Star,
+  LayoutDashboard,
+  Search,
+  ArrowLeft,
+  ExternalLink,
 } from 'lucide-react';
-import { Product, StoreSettings, SavedOrder, Review, OrderStatus } from '../types';
 import {
+  Product,
+  StoreSettings,
+  SavedOrder,
+  Review,
+  OrderStatus,
+  UserProfile,
+  UserRole,
+  HowItWorksStep,
+} from '../types';
+import {
+  DEFAULT_STORE_SETTINGS,
   saveProduct,
   deleteProduct,
   seedInitialProducts,
   saveStoreSettings,
   updateOrderStatus,
   deleteOrder,
+  addReviewToFirestore,
+  updateReviewInFirestore,
   deleteReviewFromFirestore,
+  updateUserRole,
+  deleteUserProfileDoc,
   uploadKitImage,
 } from '../services/firebaseService';
 import { PRODUCTS } from '../data/mockData';
-import { getImageUrl } from '../utils/image';
+import { getImageUrl, getGoogleDriveFallbackUrl } from '../utils/image';
+import { sanitizePhoneDigits } from '../utils/security';
+
+export type AdminTab = 'overview' | 'products' | 'store' | 'orders' | 'reviews' | 'users';
 
 interface AdminDashboardModalProps {
   isOpen: boolean;
@@ -44,10 +68,11 @@ interface AdminDashboardModalProps {
   storeSettings: StoreSettings;
   orders: SavedOrder[];
   reviews: Review[];
+  users: UserProfile[];
+  currentAdmin?: UserProfile | null;
   initialEditingProduct?: Product | null;
+  initialTab?: AdminTab;
 }
-
-type AdminTab = 'products' | 'store' | 'orders' | 'reviews';
 
 const EMPTY_PRODUCT: Product = {
   id: '',
@@ -65,6 +90,15 @@ const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   completed: 'Concluído',
 };
 
+const TAB_TITLES: Record<AdminTab, string> = {
+  overview: 'Visão Geral',
+  products: 'Kits & Fotos',
+  store: 'Editor do Site',
+  orders: 'Pedidos & Reservas',
+  reviews: 'Depoimentos',
+  users: 'Usuários & Permissões',
+};
+
 export default function AdminDashboardModal({
   isOpen,
   onClose,
@@ -74,32 +108,68 @@ export default function AdminDashboardModal({
   storeSettings,
   orders,
   reviews,
+  users,
+  currentAdmin,
   initialEditingProduct,
+  initialTab,
 }: AdminDashboardModalProps) {
-  const [activeTab, setActiveTab] = useState<AdminTab>('products');
+  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [isCreatingNew, setIsCreatingNew] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const [settingsForm, setSettingsForm] = useState<StoreSettings>(storeSettings);
+  const [productSearch, setProductSearch] = useState('');
+  const [productCategoryFilter, setProductCategoryFilter] = useState('Todos');
+  const [orderSearch, setOrderSearch] = useState('');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | OrderStatus>('all');
+  const [userSearch, setUserSearch] = useState('');
+
+  const [settingsForm, setSettingsForm] = useState<StoreSettings>({
+    ...DEFAULT_STORE_SETTINGS,
+    ...storeSettings,
+  });
   const [categoriesText, setCategoriesText] = useState(storeSettings.categories.join(', '));
+
+  const [editingReview, setEditingReview] = useState<Review | null>(null);
+  const [isCreatingReview, setIsCreatingReview] = useState(false);
 
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    setSettingsForm(storeSettings);
+    setSettingsForm({
+      ...DEFAULT_STORE_SETTINGS,
+      ...storeSettings,
+      howItWorksSteps:
+        storeSettings.howItWorksSteps && storeSettings.howItWorksSteps.length > 0
+          ? storeSettings.howItWorksSteps
+          : DEFAULT_STORE_SETTINGS.howItWorksSteps,
+    });
     setCategoriesText(storeSettings.categories.join(', '));
   }, [storeSettings]);
 
   useEffect(() => {
-    if (isOpen && initialEditingProduct) {
+    if (!isOpen) return;
+    if (initialEditingProduct) {
       setActiveTab('products');
       setEditingProduct({ ...initialEditingProduct });
       setIsCreatingNew(false);
+    } else if (initialTab) {
+      setActiveTab(initialTab);
+      setEditingProduct(null);
+      setIsCreatingNew(false);
     }
-  }, [isOpen, initialEditingProduct]);
+  }, [isOpen, initialEditingProduct, initialTab]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [isOpen, onClose]);
 
   const showToast = (type: 'success' | 'error', text: string) => {
     setStatusMessage({ type, text });
@@ -145,7 +215,7 @@ export default function AdminDashboardModal({
     try {
       const url = await uploadKitImage(file, 'hero');
       setSettingsForm((prev) => ({ ...prev, heroImage: url }));
-      showToast('success', 'Foto principal carregada! Clique em Salvar Configurações.');
+      showToast('success', 'Foto principal carregada! Clique em Publicar Alterações.');
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Erro ao processar a imagem.');
     } finally {
@@ -189,6 +259,14 @@ export default function AdminDashboardModal({
     }
   };
 
+  const handleStepChange = (index: number, field: keyof HowItWorksStep, value: string) => {
+    setSettingsForm((prev) => {
+      const steps = [...(prev.howItWorksSteps || DEFAULT_STORE_SETTINGS.howItWorksSteps || [])];
+      steps[index] = { ...steps[index], [field]: value };
+      return { ...prev, howItWorksSteps: steps };
+    });
+  };
+
   const handleSaveSettings = async (e: FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
@@ -205,7 +283,7 @@ export default function AdminDashboardModal({
         ...settingsForm,
         categories: finalCategories,
       });
-      showToast('success', 'Configurações da loja atualizadas online!');
+      showToast('success', 'Todas as alterações do site foram publicadas!');
     } catch {
       showToast('error', 'Erro ao salvar configurações. Publique as regras do Firestore no Firebase Console.');
     } finally {
@@ -231,6 +309,40 @@ export default function AdminDashboardModal({
     }
   };
 
+  const handleSaveReview = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingReview) return;
+    setIsSaving(true);
+    try {
+      if (isCreatingReview) {
+        await addReviewToFirestore(
+          {
+            author: editingReview.author,
+            text: editingReview.text,
+            rating: editingReview.rating,
+          },
+          currentAdmin?.uid
+        );
+        showToast('success', 'Depoimento adicionado!');
+      } else {
+        await updateReviewInFirestore(editingReview.id, {
+          author: editingReview.author,
+          text: editingReview.text,
+          rating: editingReview.rating,
+          date: editingReview.date,
+          userId: editingReview.userId,
+        });
+        showToast('success', 'Depoimento atualizado!');
+      }
+      setEditingReview(null);
+      setIsCreatingReview(false);
+    } catch {
+      showToast('error', 'Erro ao salvar depoimento no Firestore.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const handleDeleteReview = async (reviewId: string) => {
     try {
       await deleteReviewFromFirestore(reviewId);
@@ -240,649 +352,1461 @@ export default function AdminDashboardModal({
     }
   };
 
+  const handleToggleUserRole = async (user: UserProfile, newRole: UserRole) => {
+    try {
+      await updateUserRole(user.uid, newRole);
+      showToast(
+        'success',
+        `Permissão de ${user.displayName} alterada para ${newRole === 'admin' ? 'Administrador' : 'Cliente'}.`
+      );
+    } catch {
+      showToast('error', 'Erro ao alterar permissão do usuário.');
+    }
+  };
+
+  const handleDeleteUserDoc = async (uid: string) => {
+    try {
+      await deleteUserProfileDoc(uid);
+      showToast('success', 'Registro do usuário removido do banco.');
+    } catch {
+      showToast('error', 'Erro ao remover usuário.');
+    }
+  };
+
   const availableCategories = storeSettings.categories.filter((c) => c !== 'Todos');
+  const howItWorksSteps = settingsForm.howItWorksSteps || DEFAULT_STORE_SETTINGS.howItWorksSteps || [];
+
+  const filteredAdminProducts = useMemo(() => {
+    return products.filter((p) => {
+      const matchesCat = productCategoryFilter === 'Todos' || p.category === productCategoryFilter;
+      const q = productSearch.trim().toLowerCase();
+      const matchesQuery =
+        !q || p.name.toLowerCase().includes(q) || p.description.toLowerCase().includes(q);
+      return matchesCat && matchesQuery;
+    });
+  }, [products, productCategoryFilter, productSearch]);
+
+  const filteredAdminOrders = useMemo(() => {
+    return orders.filter((o) => {
+      const matchesStatus = orderStatusFilter === 'all' || o.status === orderStatusFilter;
+      const q = orderSearch.trim().toLowerCase();
+      const matchesQuery =
+        !q ||
+        o.customerName.toLowerCase().includes(q) ||
+        o.customerEmail.toLowerCase().includes(q);
+      return matchesStatus && matchesQuery;
+    });
+  }, [orders, orderStatusFilter, orderSearch]);
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    return users.filter(
+      (u) => !q || u.displayName.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)
+    );
+  }, [users, userSearch]);
+
+  const totalOrdersRevenue = useMemo(
+    () => orders.reduce((acc, o) => acc + (Number(o.total) || 0), 0),
+    [orders]
+  );
+
+  const openOrdersCount = useMemo(
+    () => orders.filter((o) => o.status === 'saved' || o.status === 'sent_whatsapp').length,
+    [orders]
+  );
+
+  const navItems: { id: AdminTab; label: string; count?: number; icon: typeof LayoutDashboard }[] = [
+    { id: 'overview', label: 'Visão Geral', icon: LayoutDashboard },
+    { id: 'products', label: 'Kits & Fotos', count: products.length, icon: Package },
+    { id: 'store', label: 'Editor do Site', icon: Sliders },
+    { id: 'orders', label: 'Pedidos & Reservas', count: orders.length, icon: ShoppingBag },
+    { id: 'reviews', label: 'Depoimentos', count: reviews.length, icon: MessageSquare },
+    { id: 'users', label: 'Usuários', count: users.length, icon: Users },
+  ];
+
+  const startCreateProduct = () => {
+    setActiveTab('products');
+    setIsCreatingNew(true);
+    setEditingProduct({
+      ...EMPTY_PRODUCT,
+      id: `kit-${Date.now()}`,
+      category: availableCategories[0] || 'Festa',
+    });
+  };
 
   return (
     <AnimatePresence>
       {isOpen && (
-        <>
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onClose}
-            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100]"
-          />
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 20 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 20 }}
-            className="fixed inset-3 sm:inset-6 md:inset-10 max-w-6xl mx-auto bg-white rounded-[2rem] md:rounded-[2.5rem] shadow-2xl z-[101] flex flex-col overflow-hidden"
-          >
-            <div className="px-6 md:px-8 py-5 border-b border-gray-100 flex items-center justify-between bg-white">
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          className="fixed inset-0 z-[100] bg-slate-50 flex flex-col lg:flex-row overflow-hidden"
+        >
+          {/* Left Workspace Sidebar (Desktop) */}
+          <aside className="hidden lg:flex w-72 bg-white border-r border-slate-200 flex-col shrink-0">
+            <div className="h-16 px-6 border-b border-slate-200 flex items-center justify-between">
               <div>
-                <span className="text-[10px] font-black uppercase tracking-[0.25em] text-pink-500">
-                  Administração Total
-                </span>
-                <h2 className="text-xl md:text-2xl font-display font-bold uppercase tracking-tight text-gray-900">
-                  Painel do Administrador
-                </h2>
+                <p className="text-sm font-display font-black uppercase tracking-tight text-slate-900">
+                  {storeSettings.storeName}
+                </p>
+                <p className="text-[11px] font-medium text-pink-600">Estúdio Administrativo</p>
               </div>
-              <button
-                onClick={onClose}
-                className="p-2.5 hover:bg-gray-100 rounded-full transition-colors"
-                aria-label="Fechar painel"
-              >
-                <X size={22} />
-              </button>
             </div>
 
-            <div className="px-6 md:px-8 py-3 bg-gray-50 border-b border-gray-100 flex gap-2 overflow-x-auto no-scrollbar">
-              {[
-                { id: 'products', label: `Kits & Fotos (${products.length})`, icon: Package },
-                { id: 'store', label: 'Editar Site & Contato', icon: Sliders },
-                { id: 'orders', label: `Pedidos (${orders.length})`, icon: ShoppingBag },
-                { id: 'reviews', label: `Depoimentos (${reviews.length})`, icon: MessageSquare },
-              ].map((tab) => {
-                const Icon = tab.icon;
-                const isActive = activeTab === tab.id;
+            <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
                 return (
                   <button
-                    key={tab.id}
-                    onClick={() => setActiveTab(tab.id as AdminTab)}
-                    className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider whitespace-nowrap transition-all ${
-                      isActive
-                        ? 'bg-black text-white shadow-md'
-                        : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200/70'
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setEditingProduct(null);
+                      setEditingReview(null);
+                    }}
+                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                     }`}
                   >
-                    <Icon size={15} />
-                    {tab.label}
+                    <span className="flex items-center gap-3">
+                      <Icon size={17} />
+                      {item.label}
+                    </span>
+                    {typeof item.count === 'number' && (
+                      <span
+                        className={`text-xs font-mono tabular-nums ${
+                          active ? 'text-pink-300' : 'text-slate-400'
+                        }`}
+                      >
+                        {item.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="p-4 border-t border-slate-200 space-y-3">
+              {currentAdmin && (
+                <div className="flex items-center gap-3 px-2 py-1">
+                  {currentAdmin.photoURL ? (
+                    <img
+                      src={getImageUrl(currentAdmin.photoURL)}
+                      alt={currentAdmin.displayName}
+                      className="w-9 h-9 rounded-full object-cover border border-slate-200 shrink-0"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <div className="w-9 h-9 rounded-full bg-pink-100 text-pink-600 flex items-center justify-center font-bold text-sm shrink-0">
+                      {currentAdmin.displayName.charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">{currentAdmin.displayName}</p>
+                    <p className="text-[11px] text-slate-500 truncate">{currentAdmin.email}</p>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full flex items-center justify-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-900 py-2.5 px-4 rounded-xl text-xs font-bold transition-colors whitespace-nowrap"
+              >
+                <ArrowLeft size={15} />
+                Voltar para a Loja
+              </button>
+            </div>
+          </aside>
+
+          {/* Main Full-Screen Canvas */}
+          <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+            {/* Top Bar */}
+            <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="lg:hidden p-2 hover:bg-slate-100 rounded-xl text-slate-700"
+                  aria-label="Voltar para a loja"
+                >
+                  <ArrowLeft size={20} />
+                </button>
+                <div className="flex items-center gap-2 text-sm min-w-0">
+                  <span className="text-slate-400 hidden sm:inline">Painel Administrativo</span>
+                  <span className="text-slate-300 hidden sm:inline">/</span>
+                  <h2 className="font-display font-bold text-slate-900 truncate">
+                    {TAB_TITLES[activeTab]}
+                  </h2>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={startCreateProduct}
+                  className="flex items-center gap-2 bg-pink-500 hover:bg-pink-600 text-white px-4 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap"
+                >
+                  <Plus size={15} />
+                  <span>Novo Kit</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="hidden sm:flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap"
+                >
+                  <X size={15} />
+                  <span>Fechar</span>
+                </button>
+              </div>
+            </header>
+
+            {/* Mobile/Tablet Navigation Strip */}
+            <div className="lg:hidden bg-white border-b border-slate-200 px-4 py-2.5 flex gap-2 overflow-x-auto no-scrollbar shrink-0">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setEditingProduct(null);
+                      setEditingReview(null);
+                    }}
+                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Icon size={14} />
+                    <span>{item.label}</span>
                   </button>
                 );
               })}
             </div>
 
-            {firestorePermissionDenied && (
-              <div className="mx-6 md:mx-8 mt-4 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-3">
-                <AlertTriangle size={18} className="shrink-0 text-amber-600 mt-0.5" />
-                <div>
-                  <p className="font-bold uppercase tracking-wider">
-                    Regras do Firestore ainda não publicadas no projeto boa-festa
-                  </p>
-                  <p className="mt-1 text-amber-800">
-                    Para salvar edições de kits, fotos e pedidos online no banco de dados, abra o{' '}
-                    <strong>Firebase Console → Firestore Database → Rules</strong> e publique o conteúdo do arquivo{' '}
-                    <code>firestore.rules</code>.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {statusMessage && (
-              <div
-                className={`mx-6 md:mx-8 mt-4 p-3.5 rounded-2xl text-xs font-semibold flex items-center gap-2.5 ${
-                  statusMessage.type === 'success'
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : 'bg-red-50 text-red-600 border border-red-200'
-                }`}
-              >
-                {statusMessage.type === 'success' ? <Check size={16} /> : <AlertTriangle size={16} />}
-                <span>{statusMessage.text}</span>
-              </div>
-            )}
-
-            <div className="flex-1 overflow-y-auto p-6 md:p-8">
-              {activeTab === 'products' && (
-                <div>
-                  {isUsingFallbackProducts && !editingProduct && !firestorePermissionDenied && (
-                    <div className="mb-6 p-4 rounded-2xl bg-pink-50 border border-pink-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      <div>
-                        <p className="text-xs font-bold text-pink-700 uppercase tracking-wider">
-                          Catálogo inicial ainda não salvo no Firebase
-                        </p>
-                        <p className="text-xs text-pink-600 mt-0.5">
-                          Clique em sincronizar para salvar os 17 kits no Firestore (ou edite qualquer kit que salvamos automaticamente).
-                        </p>
-                      </div>
-                      <button
-                        onClick={() => void handleSeedCatalog()}
-                        disabled={isSaving}
-                        className="shrink-0 flex items-center gap-2 bg-pink-500 hover:bg-pink-600 text-white px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider"
-                      >
-                        <RefreshCw size={14} className={isSaving ? 'animate-spin' : ''} />
-                        Sincronizar Catálogo
-                      </button>
+            {/* Scrollable Workspace Content */}
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+              <div className="max-w-[1440px] mx-auto space-y-6">
+                {firestorePermissionDenied && (
+                  <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-3">
+                    <AlertTriangle size={18} className="shrink-0 text-amber-600 mt-0.5" />
+                    <div>
+                      <p className="font-bold">
+                        Regras do Firestore ainda não publicadas no projeto boa-festa
+                      </p>
+                      <p className="mt-1 text-amber-800">
+                        Para salvar edições de kits, fotos, textos, usuários e pedidos online no banco de dados, abra o{' '}
+                        <strong>Firebase Console → Firestore Database → Rules</strong> e publique o conteúdo do arquivo{' '}
+                        <code>firestore.rules</code>.
+                      </p>
                     </div>
-                  )}
+                  </div>
+                )}
 
-                  {editingProduct ? (
-                    <form
-                      onSubmit={(e) => void handleSaveProduct(e)}
-                      className="max-w-2xl mx-auto space-y-5 bg-gray-50 p-6 md:p-8 rounded-3xl border border-gray-100"
-                    >
-                      <div className="flex items-center justify-between">
-                        <h3 className="text-lg font-display font-bold uppercase">
-                          {isCreatingNew ? 'Novo Kit de Decoração' : `Editando: ${editingProduct.name}`}
-                        </h3>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingProduct(null);
-                            setIsCreatingNew(false);
-                          }}
-                          className="text-xs font-bold text-gray-500 hover:text-black"
-                        >
-                          Voltar à lista
-                        </button>
+                {statusMessage && (
+                  <div
+                    className={`p-3.5 rounded-2xl text-xs font-semibold flex items-center gap-2.5 ${
+                      statusMessage.type === 'success'
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : 'bg-red-50 text-red-600 border border-red-200'
+                    }`}
+                  >
+                    {statusMessage.type === 'success' ? <Check size={16} /> : <AlertTriangle size={16} />}
+                    <span>{statusMessage.text}</span>
+                  </div>
+                )}
+
+                {/* OVERVIEW TAB */}
+                {activeTab === 'overview' && (
+                  <div className="space-y-6">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                      <div className="bg-white border border-slate-200 rounded-2xl p-5">
+                        <p className="text-xs font-medium text-slate-500">Kits no Catálogo</p>
+                        <p className="text-3xl font-display font-bold text-slate-900 mt-1 tabular-nums">
+                          {products.length}
+                        </p>
+                        <p className="text-xs text-slate-400 mt-2">
+                          {availableCategories.length} categorias ativas
+                        </p>
                       </div>
 
-                      <div className="grid sm:grid-cols-[160px_1fr] gap-5 items-start">
-                        <div className="space-y-2">
-                          <div className="aspect-square rounded-2xl overflow-hidden bg-white border border-gray-200 flex items-center justify-center">
-                            {editingProduct.image ? (
-                              <img
-                                src={getImageUrl(editingProduct.image)}
-                                alt="Prévia"
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <span className="text-[11px] text-gray-400 text-center px-2">Sem foto</span>
-                            )}
-                          </div>
-                          <label className="w-full flex items-center justify-center gap-2 bg-white hover:bg-gray-100 border border-gray-200 text-gray-800 py-2.5 px-3 rounded-xl text-[11px] font-bold uppercase tracking-wider cursor-pointer transition-colors">
-                            <Upload size={14} />
-                            {isUploadingImage ? 'Enviando...' : 'Subir Foto'}
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="hidden"
-                              disabled={isUploadingImage}
-                              onChange={(e) => {
-                                const file = e.target.files?.[0];
-                                if (file) void handleProductImageUpload(file);
-                              }}
-                            />
-                          </label>
+                      <div className="bg-white border border-slate-200 rounded-2xl p-5">
+                        <p className="text-xs font-medium text-slate-500">Pedidos em Aberto</p>
+                        <p className="text-3xl font-display font-bold text-pink-600 mt-1 tabular-nums">
+                          {openOrdersCount}
+                        </p>
+                        <p className="text-xs text-slate-400 mt-2 tabular-nums">
+                          {orders.length} reservas registradas no total
+                        </p>
+                      </div>
+
+                      <div className="bg-white border border-slate-200 rounded-2xl p-5">
+                        <p className="text-xs font-medium text-slate-500">Volume em Reservas</p>
+                        <p className="text-3xl font-display font-bold text-slate-900 mt-1 tabular-nums">
+                          R$ {totalOrdersRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                        </p>
+                        <p className="text-xs text-slate-400 mt-2">Soma total de pedidos</p>
+                      </div>
+
+                      <div className="bg-white border border-slate-200 rounded-2xl p-5">
+                        <p className="text-xs font-medium text-slate-500">Usuários &amp; Avaliações</p>
+                        <p className="text-3xl font-display font-bold text-slate-900 mt-1 tabular-nums">
+                          {users.length}
+                        </p>
+                        <p className="text-xs text-slate-400 mt-2 tabular-nums">
+                          {reviews.length} depoimentos publicados
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid lg:grid-cols-3 gap-6">
+                      <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-sm font-bold text-slate-900">Últimos Pedidos Salvos</h3>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('orders')}
+                            className="text-xs font-semibold text-pink-600 hover:underline"
+                          >
+                            Ver todos
+                          </button>
                         </div>
 
-                        <div className="space-y-4">
+                        {orders.length === 0 ? (
+                          <div className="py-10 text-center text-slate-400 text-sm">
+                            Nenhum pedido registrado ainda.
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-slate-100">
+                            {orders.slice(0, 5).map((order) => (
+                              <div
+                                key={order.id}
+                                className="py-3 flex flex-wrap items-center justify-between gap-3"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-sm font-semibold text-slate-900 truncate">
+                                    {order.customerName}
+                                  </p>
+                                  <p className="text-xs text-slate-500 tabular-nums">
+                                    {order.items.length} kit(s) ·{' '}
+                                    {new Date(order.createdAt).toLocaleDateString('pt-BR')}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-3">
+                                  <span className="text-xs font-medium text-slate-600">
+                                    {ORDER_STATUS_LABELS[order.status]}
+                                  </span>
+                                  <span className="text-sm font-bold text-slate-900 tabular-nums">
+                                    R$ {order.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                  </span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
+                        <h3 className="text-sm font-bold text-slate-900 mb-2">Atalhos Rápidos</h3>
+                        <button
+                          type="button"
+                          onClick={startCreateProduct}
+                          className="w-full flex items-center justify-between p-3.5 rounded-xl bg-slate-50 hover:bg-pink-50 border border-slate-200/80 text-left transition-colors"
+                        >
+                          <span className="text-xs font-bold text-slate-900">Adicionar Novo Kit &amp; Foto</span>
+                          <Plus size={15} className="text-pink-500" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('store')}
+                          className="w-full flex items-center justify-between p-3.5 rounded-xl bg-slate-50 hover:bg-pink-50 border border-slate-200/80 text-left transition-colors"
+                        >
+                          <span className="text-xs font-bold text-slate-900">Editar Textos, Capa &amp; Contato</span>
+                          <Sliders size={15} className="text-pink-500" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('reviews')}
+                          className="w-full flex items-center justify-between p-3.5 rounded-xl bg-slate-50 hover:bg-pink-50 border border-slate-200/80 text-left transition-colors"
+                        >
+                          <span className="text-xs font-bold text-slate-900">Gerenciar Depoimentos</span>
+                          <MessageSquare size={15} className="text-pink-500" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('users')}
+                          className="w-full flex items-center justify-between p-3.5 rounded-xl bg-slate-50 hover:bg-pink-50 border border-slate-200/80 text-left transition-colors"
+                        >
+                          <span className="text-xs font-bold text-slate-900">Gerenciar Usuários &amp; Admins</span>
+                          <Users size={15} className="text-pink-500" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* PRODUCTS TAB */}
+                {activeTab === 'products' && (
+                  <div className="space-y-6">
+                    {isUsingFallbackProducts && !editingProduct && !firestorePermissionDenied && (
+                      <div className="p-4 rounded-2xl bg-pink-50 border border-pink-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div>
+                          <p className="text-xs font-bold text-pink-700">
+                            Catálogo inicial ainda não sincronizado no Firestore
+                          </p>
+                          <p className="text-xs text-pink-600 mt-0.5">
+                            Importe os 17 kits atuais para o banco ou edite qualquer item para publicar online.
+                          </p>
+                        </div>
+                        <button
+                          onClick={() => void handleSeedCatalog()}
+                          disabled={isSaving}
+                          className="shrink-0 flex items-center gap-2 bg-pink-500 hover:bg-pink-600 text-white px-4 py-2.5 rounded-xl text-xs font-bold"
+                        >
+                          <RefreshCw size={14} className={isSaving ? 'animate-spin' : ''} />
+                          Sincronizar Catálogo
+                        </button>
+                      </div>
+                    )}
+
+                    {editingProduct ? (
+                      <form
+                        onSubmit={(e) => void handleSaveProduct(e)}
+                        className="bg-white p-6 md:p-8 rounded-2xl border border-slate-200 space-y-6 max-w-4xl"
+                      >
+                        <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+                          <h3 className="text-lg font-display font-bold text-slate-900">
+                            {isCreatingNew ? 'Novo Kit de Decoração' : `Editando: ${editingProduct.name}`}
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingProduct(null);
+                              setIsCreatingNew(false);
+                            }}
+                            className="text-xs font-semibold text-slate-500 hover:text-slate-900"
+                          >
+                            Voltar para a lista
+                          </button>
+                        </div>
+
+                        <div className="grid md:grid-cols-[220px_1fr] gap-6 items-start">
+                          <div className="space-y-3">
+                            <div className="aspect-square rounded-2xl overflow-hidden bg-slate-50 border border-slate-200 flex items-center justify-center">
+                              {editingProduct.image ? (
+                                <img
+                                  key={editingProduct.image}
+                                  src={getImageUrl(editingProduct.image)}
+                                  alt="Prévia"
+                                  className="w-full h-full object-cover"
+                                  referrerPolicy="no-referrer"
+                                  onError={(e) => {
+                                    const target = e.target as HTMLImageElement;
+                                    const attempt = Number(target.dataset.driveAttempt || '0') + 1;
+                                    const alt = getGoogleDriveFallbackUrl(editingProduct.image, attempt);
+                                    if (alt) {
+                                      target.dataset.driveAttempt = String(attempt);
+                                      target.src = alt;
+                                    }
+                                  }}
+                                />
+                              ) : (
+                                <span className="text-xs text-slate-400 text-center px-3">Sem foto selecionada</span>
+                              )}
+                            </div>
+                            <label className="w-full flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white py-2.5 px-3 rounded-xl text-xs font-bold cursor-pointer transition-colors">
+                              <Upload size={14} />
+                              {isUploadingImage ? 'Enviando...' : 'Subir Foto do Dispositivo'}
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                disabled={isUploadingImage}
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  if (file) void handleProductImageUpload(file);
+                                }}
+                              />
+                            </label>
+                          </div>
+
+                          <div className="space-y-4">
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Nome do Kit
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                value={editingProduct.name}
+                                onChange={(e) => setEditingProduct({ ...editingProduct, name: e.target.value })}
+                                placeholder="Ex: Kit Stitch Luxo"
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-pink-400"
+                              />
+                            </div>
+
+                            <div className="grid sm:grid-cols-2 gap-4">
+                              <div>
+                                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                  Preço (R$)
+                                </label>
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  required
+                                  value={editingProduct.price}
+                                  onChange={(e) =>
+                                    setEditingProduct({ ...editingProduct, price: Number(e.target.value) })
+                                  }
+                                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-pink-400 tabular-nums"
+                                />
+                              </div>
+
+                              <div>
+                                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                  Categoria
+                                </label>
+                                <select
+                                  value={editingProduct.category}
+                                  onChange={(e) =>
+                                    setEditingProduct({ ...editingProduct, category: e.target.value })
+                                  }
+                                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-pink-400"
+                                >
+                                  {availableCategories.map((cat) => (
+                                    <option key={cat} value={cat}>
+                                      {cat}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Link da Foto (Google Drive, URL https:// ou envio direto)
+                              </label>
+                              <div className="relative">
+                                <LinkIcon size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                                <input
+                                  type="text"
+                                  value={editingProduct.image}
+                                  onChange={(e) => setEditingProduct({ ...editingProduct, image: e.target.value })}
+                                  placeholder="Cole o link do Google Drive ou URL da foto..."
+                                  className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-4 py-2.5 text-xs outline-none focus:border-pink-400"
+                                />
+                              </div>
+                              <p className="text-[11px] text-slate-400 mt-1.5">
+                                Links do Google Drive funcionam automaticamente (deixe o arquivo como{' '}
+                                <em>&quot;Qualquer pessoa com o link&quot;</em>). Fotos enviadas do aparelho são otimizadas e comprimidas automaticamente para ficarem bem leves.
+                              </p>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Descrição Completa
+                              </label>
+                              <textarea
+                                rows={3}
+                                required
+                                value={editingProduct.description}
+                                onChange={(e) => setEditingProduct({ ...editingProduct, description: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-pink-400 resize-none"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingProduct(null);
+                              setIsCreatingNew(false);
+                            }}
+                            className="px-5 py-2.5 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={isSaving || isUploadingImage}
+                            className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-6 py-2.5 rounded-xl text-xs font-bold disabled:opacity-60"
+                          >
+                            <Save size={15} />
+                            {isSaving ? 'Salvando...' : 'Salvar Kit'}
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <>
+                        <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                          <div className="relative flex-1 max-w-md">
+                            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                            <input
+                              type="text"
+                              value={productSearch}
+                              onChange={(e) => setProductSearch(e.target.value)}
+                              placeholder="Buscar kit por nome ou descrição..."
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2 text-sm outline-none focus:border-pink-400"
+                            />
+                          </div>
+
+                          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                            {storeSettings.categories.map((cat) => (
+                              <button
+                                key={cat}
+                                type="button"
+                                onClick={() => setProductCategoryFilter(cat)}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                                  productCategoryFilter === cat
+                                    ? 'bg-slate-900 text-white'
+                                    : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                {cat}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                          {filteredAdminProducts.map((product) => (
+                            <div
+                              key={product.id}
+                              className="bg-white rounded-2xl border border-slate-200 overflow-hidden flex flex-col"
+                            >
+                              <div className="aspect-[4/3] bg-slate-100 overflow-hidden">
+                                <img
+                                  key={product.image}
+                                  src={getImageUrl(product.image)}
+                                  alt={product.name}
+                                  className="w-full h-full object-cover"
+                                  referrerPolicy="no-referrer"
+                                  onError={(e) => {
+                                    const target = e.target as HTMLImageElement;
+                                    const attempt = Number(target.dataset.driveAttempt || '0') + 1;
+                                    const alt = getGoogleDriveFallbackUrl(product.image, attempt);
+                                    if (alt) {
+                                      target.dataset.driveAttempt = String(attempt);
+                                      target.src = alt;
+                                    }
+                                  }}
+                                />
+                              </div>
+                              <div className="p-4 flex-1 flex flex-col">
+                                <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                                  <span>{product.category}</span>
+                                  <span className="font-bold text-slate-900 tabular-nums">
+                                    R$ {product.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                  </span>
+                                </div>
+                                <h4 className="text-sm font-bold text-slate-900 mt-1 line-clamp-1">
+                                  {product.name}
+                                </h4>
+                                <p className="text-xs text-slate-500 mt-1 line-clamp-2 flex-1">
+                                  {product.description}
+                                </p>
+
+                                <div className="flex items-center gap-2 mt-4 pt-3 border-t border-slate-100">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setIsCreatingNew(false);
+                                      setEditingProduct({ ...product });
+                                    }}
+                                    className="flex-1 flex items-center justify-center gap-1.5 bg-slate-100 hover:bg-pink-50 text-slate-800 hover:text-pink-600 py-2 rounded-xl text-xs font-bold transition-colors"
+                                  >
+                                    <Pencil size={13} />
+                                    Editar
+                                  </button>
+                                  {confirmDeleteId === product.id ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteProduct(product.id)}
+                                      className="px-3 py-2 bg-red-600 text-white rounded-xl text-xs font-bold"
+                                    >
+                                      Confirmar
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteId(product.id)}
+                                      className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors"
+                                      title="Excluir kit"
+                                    >
+                                      <Trash2 size={15} />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {/* STORE EDITOR TAB */}
+                {activeTab === 'store' && (
+                  <form onSubmit={(e) => void handleSaveSettings(e)} className="space-y-6">
+                    <div className="grid lg:grid-cols-2 gap-6">
+                      <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
+                        <h3 className="text-sm font-bold text-slate-900 pb-2 border-b border-slate-100">
+                          Identidade &amp; Capa Principal
+                        </h3>
+                        <div className="grid sm:grid-cols-3 gap-3">
                           <div>
-                            <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                              Nome do Kit
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">
+                              Nome da Loja
                             </label>
                             <input
                               type="text"
                               required
-                              value={editingProduct.name}
-                              onChange={(e) => setEditingProduct({ ...editingProduct, name: e.target.value })}
-                              placeholder="Ex: Kit Stitch Luxo"
-                              className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-pink-400"
+                              value={settingsForm.storeName}
+                              onChange={(e) => setSettingsForm({ ...settingsForm, storeName: e.target.value })}
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
                             />
                           </div>
-
-                          <div className="grid grid-cols-2 gap-3">
-                            <div>
-                              <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                                Preço (R$)
-                              </label>
-                              <input
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                required
-                                value={editingProduct.price}
-                                onChange={(e) =>
-                                  setEditingProduct({ ...editingProduct, price: Number(e.target.value) })
-                                }
-                                className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-pink-400"
-                              />
-                            </div>
-
-                            <div>
-                              <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                                Categoria
-                              </label>
-                              <select
-                                value={editingProduct.category}
-                                onChange={(e) =>
-                                  setEditingProduct({ ...editingProduct, category: e.target.value })
-                                }
-                                className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-pink-400"
-                              >
-                                {availableCategories.map((cat) => (
-                                  <option key={cat} value={cat}>
-                                    {cat}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          </div>
-
                           <div>
-                            <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                              Link da Foto ou Caminho
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">
+                              Subtítulo
                             </label>
-                            <div className="relative">
-                              <LinkIcon size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
-                              <input
-                                type="text"
-                                value={editingProduct.image}
-                                onChange={(e) => setEditingProduct({ ...editingProduct, image: e.target.value })}
-                                placeholder="https://... ou nome-do-arquivo.png"
-                                className="w-full bg-white border border-gray-200 rounded-xl pl-9 pr-4 py-2.5 text-xs outline-none focus:border-pink-400"
-                              />
-                            </div>
+                            <input
+                              type="text"
+                              value={settingsForm.storeSubtitle}
+                              onChange={(e) => setSettingsForm({ ...settingsForm, storeSubtitle: e.target.value })}
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">
+                              Selo Superior
+                            </label>
+                            <input
+                              type="text"
+                              value={settingsForm.heroBadge}
+                              onChange={(e) => setSettingsForm({ ...settingsForm, heroBadge: e.target.value })}
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
+                            />
                           </div>
                         </div>
-                      </div>
 
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                          Descrição
-                        </label>
-                        <textarea
-                          rows={3}
-                          required
-                          value={editingProduct.description}
-                          onChange={(e) => setEditingProduct({ ...editingProduct, description: e.target.value })}
-                          className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-pink-400 resize-none"
-                        />
-                      </div>
-
-                      <div className="flex justify-end gap-3 pt-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingProduct(null);
-                            setIsCreatingNew(false);
-                          }}
-                          className="px-5 py-3 rounded-xl text-xs font-bold uppercase tracking-wider text-gray-600 hover:bg-gray-200/70"
-                        >
-                          Cancelar
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={isSaving || isUploadingImage}
-                          className="flex items-center gap-2 bg-black text-white px-6 py-3 rounded-xl text-xs font-black uppercase tracking-widest hover:bg-gray-800 disabled:opacity-60"
-                        >
-                          <Save size={15} />
-                          {isSaving ? 'Salvando...' : 'Salvar Kit'}
-                        </button>
-                      </div>
-                    </form>
-                  ) : (
-                    <>
-                      <div className="flex justify-between items-center mb-6">
-                        <p className="text-xs text-gray-500">
-                          Edite fotos, preços, nomes ou adicione novos temas ao catálogo.
-                        </p>
-                        <button
-                          onClick={() => {
-                            setIsCreatingNew(true);
-                            setEditingProduct({
-                              ...EMPTY_PRODUCT,
-                              id: `kit-${Date.now()}`,
-                              category: availableCategories[0] || 'Festa',
-                            });
-                          }}
-                          className="flex items-center gap-2 bg-black text-white px-5 py-3 rounded-2xl text-xs font-black uppercase tracking-wider hover:bg-gray-800 shadow-lg shadow-gray-200"
-                        >
-                          <Plus size={16} />
-                          Novo Kit
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                        {products.map((product) => (
-                          <div
-                            key={product.id}
-                            className="flex gap-3.5 p-3.5 bg-gray-50 rounded-2xl border border-gray-100 items-center"
-                          >
-                            <img
-                              src={getImageUrl(product.image)}
-                              alt={product.name}
-                              className="w-16 h-16 rounded-xl object-cover bg-white shrink-0 border border-gray-200"
+                        <div className="grid sm:grid-cols-3 gap-3">
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">
+                              Título Linha 1
+                            </label>
+                            <input
+                              type="text"
+                              value={settingsForm.heroTitleLine1}
+                              onChange={(e) => setSettingsForm({ ...settingsForm, heroTitleLine1: e.target.value })}
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
                             />
-                            <div className="flex-1 min-w-0">
-                              <span className="text-[9px] font-black uppercase tracking-widest text-pink-500">
-                                {product.category}
-                              </span>
-                              <h4 className="text-sm font-bold text-gray-900 truncate">{product.name}</h4>
-                              <p className="text-xs font-black text-gray-700">
-                                R$ {product.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                              </p>
-                            </div>
-                            <div className="flex flex-col gap-1.5">
-                              <button
-                                onClick={() => {
-                                  setIsCreatingNew(false);
-                                  setEditingProduct({ ...product });
-                                }}
-                                className="p-2 bg-white hover:bg-pink-50 text-gray-700 hover:text-pink-600 rounded-xl border border-gray-200 transition-colors"
-                                title="Editar kit"
-                              >
-                                <Pencil size={14} />
-                              </button>
-                              {confirmDeleteId === product.id ? (
-                                <button
-                                  onClick={() => void handleDeleteProduct(product.id)}
-                                  className="px-2 py-1 bg-red-500 text-white rounded-lg text-[10px] font-bold"
-                                >
-                                  Confirmar
-                                </button>
-                              ) : (
-                                <button
-                                  onClick={() => setConfirmDeleteId(product.id)}
-                                  className="p-2 bg-white hover:bg-red-50 text-gray-400 hover:text-red-500 rounded-xl border border-gray-200 transition-colors"
-                                  title="Excluir kit"
-                                >
-                                  <Trash2 size={14} />
-                                </button>
-                              )}
-                            </div>
                           </div>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">
+                              Título Linha 2
+                            </label>
+                            <input
+                              type="text"
+                              value={settingsForm.heroTitleLine2}
+                              onChange={(e) => setSettingsForm({ ...settingsForm, heroTitleLine2: e.target.value })}
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">
+                              Destaque Rosa
+                            </label>
+                            <input
+                              type="text"
+                              value={settingsForm.heroTitleHighlight}
+                              onChange={(e) =>
+                                setSettingsForm({ ...settingsForm, heroTitleHighlight: e.target.value })
+                              }
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
+                            />
+                          </div>
+                        </div>
 
-              {activeTab === 'store' && (
-                <form onSubmit={(e) => void handleSaveSettings(e)} className="max-w-3xl mx-auto space-y-6">
-                  <div className="grid sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                        Nome da Loja
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={settingsForm.storeName}
-                        onChange={(e) => setSettingsForm({ ...settingsForm, storeName: e.target.value })}
-                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-pink-400"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                        Subtítulo
-                      </label>
-                      <input
-                        type="text"
-                        value={settingsForm.storeSubtitle}
-                        onChange={(e) => setSettingsForm({ ...settingsForm, storeSubtitle: e.target.value })}
-                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-pink-400"
-                      />
-                    </div>
-                  </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600 mb-1">
+                            Texto de Apresentação
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={settingsForm.heroDescription}
+                            onChange={(e) => setSettingsForm({ ...settingsForm, heroDescription: e.target.value })}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400 resize-none"
+                          />
+                        </div>
 
-                  <div className="grid sm:grid-cols-3 gap-4">
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                        Título Linha 1
-                      </label>
-                      <input
-                        type="text"
-                        value={settingsForm.heroTitleLine1}
-                        onChange={(e) => setSettingsForm({ ...settingsForm, heroTitleLine1: e.target.value })}
-                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-pink-400"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                        Título Linha 2
-                      </label>
-                      <input
-                        type="text"
-                        value={settingsForm.heroTitleLine2}
-                        onChange={(e) => setSettingsForm({ ...settingsForm, heroTitleLine2: e.target.value })}
-                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-pink-400"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                        Destaque Rosa
-                      </label>
-                      <input
-                        type="text"
-                        value={settingsForm.heroTitleHighlight}
-                        onChange={(e) =>
-                          setSettingsForm({ ...settingsForm, heroTitleHighlight: e.target.value })
-                        }
-                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-pink-400"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                      Texto de Apresentação (Hero)
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={settingsForm.heroDescription}
-                      onChange={(e) => setSettingsForm({ ...settingsForm, heroDescription: e.target.value })}
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-pink-400 resize-none"
-                    />
-                  </div>
-
-                  <div className="grid sm:grid-cols-[120px_1fr] gap-4 items-center bg-gray-50 p-4 rounded-2xl border border-gray-100">
-                    <img
-                      src={getImageUrl(settingsForm.heroImage)}
-                      alt="Foto Principal"
-                      className="w-28 h-28 rounded-2xl object-cover border border-gray-200"
-                    />
-                    <div className="space-y-2">
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500">
-                        Foto Principal da Capa
-                      </label>
-                      <div className="flex flex-wrap gap-2">
-                        <input
-                          type="text"
-                          value={settingsForm.heroImage}
-                          onChange={(e) => setSettingsForm({ ...settingsForm, heroImage: e.target.value })}
-                          className="flex-1 min-w-[200px] bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs outline-none"
-                        />
-                        <label className="flex items-center gap-1.5 bg-white hover:bg-gray-100 border border-gray-200 px-3 py-2 rounded-xl text-xs font-bold cursor-pointer">
-                          <Upload size={14} />
-                          Subir Foto
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (file) void handleHeroImageUpload(file);
+                        <div className="flex flex-col sm:flex-row gap-4 items-center bg-slate-50 p-4 rounded-xl border border-slate-200/70">
+                          <img
+                            key={settingsForm.heroImage}
+                            src={getImageUrl(settingsForm.heroImage)}
+                            alt="Foto Principal"
+                            className="w-24 h-24 rounded-xl object-cover border border-slate-200 shrink-0"
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              const target = e.target as HTMLImageElement;
+                              const attempt = Number(target.dataset.driveAttempt || '0') + 1;
+                              const alt = getGoogleDriveFallbackUrl(settingsForm.heroImage, attempt);
+                              if (alt) {
+                                target.dataset.driveAttempt = String(attempt);
+                                target.src = alt;
+                              }
                             }}
                           />
-                        </label>
-                      </div>
-                    </div>
-                  </div>
+                          <div className="flex-1 w-full space-y-2">
+                            <label className="block text-xs font-semibold text-slate-600">
+                              Foto Principal da Capa (Google Drive ou envio leve)
+                            </label>
+                            <input
+                              type="text"
+                              value={settingsForm.heroImage}
+                              onChange={(e) => setSettingsForm({ ...settingsForm, heroImage: e.target.value })}
+                              placeholder="Cole o link do Google Drive ou URL..."
+                              className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none"
+                            />
+                            <label className="inline-flex items-center gap-1.5 bg-white hover:bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer">
+                              <Upload size={13} />
+                              {isUploadingImage ? 'Enviando...' : 'Subir Nova Foto'}
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  if (file) void handleHeroImageUpload(file);
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
 
-                  <div className="grid sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                        Localização
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={settingsForm.location}
-                        onChange={(e) => setSettingsForm({ ...settingsForm, location: e.target.value })}
-                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-pink-400"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                        WhatsApp (com DDI/DDD, só números)
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={settingsForm.whatsappNumber}
-                        onChange={(e) => setSettingsForm({ ...settingsForm, whatsappNumber: e.target.value })}
-                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-pink-400"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                        E-mail de Contato
-                      </label>
-                      <input
-                        type="email"
-                        required
-                        value={settingsForm.contactEmail}
-                        onChange={(e) => setSettingsForm({ ...settingsForm, contactEmail: e.target.value })}
-                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-pink-400"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                        Link do Instagram
-                      </label>
-                      <input
-                        type="url"
-                        value={settingsForm.instagramUrl}
-                        onChange={(e) => setSettingsForm({ ...settingsForm, instagramUrl: e.target.value })}
-                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-pink-400"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                      Categorias (separadas por vírgula)
-                    </label>
-                    <input
-                      type="text"
-                      value={categoriesText}
-                      onChange={(e) => setCategoriesText(e.target.value)}
-                      placeholder="Todos, Promoção, Festa, Cilindros & Boleiras"
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-pink-400"
-                    />
-                  </div>
-
-                  <div className="flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={isSaving}
-                      className="flex items-center gap-2 bg-black text-white px-7 py-4 rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-gray-800 shadow-xl shadow-gray-200"
-                    >
-                      <Save size={16} />
-                      {isSaving ? 'Salvando...' : 'Salvar Configurações'}
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {activeTab === 'orders' && (
-                <div className="space-y-4">
-                  {orders.length === 0 ? (
-                    <div className="py-16 text-center text-gray-400">
-                      <ShoppingBag size={40} className="mx-auto mb-3 opacity-40" />
-                      <p className="font-medium">Nenhum pedido salvo pelos clientes ainda.</p>
-                    </div>
-                  ) : (
-                    orders.map((order) => (
-                      <div
-                        key={order.id}
-                        className="p-5 bg-gray-50 rounded-2xl border border-gray-100 space-y-3"
-                      >
-                        <div className="flex flex-wrap justify-between items-start gap-3">
+                        <div className="grid sm:grid-cols-3 gap-3">
                           <div>
-                            <p className="text-sm font-bold text-gray-900">{order.customerName}</p>
-                            <p className="text-xs text-gray-500">{order.customerEmail}</p>
-                            <p className="text-[11px] text-gray-400 mt-0.5">
-                              Salvo em {new Date(order.createdAt).toLocaleString('pt-BR')}
-                              {order.eventDate ? ` • Festa: ${order.eventDate}` : ''}
-                            </p>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">
+                              Selo (Número)
+                            </label>
+                            <input
+                              type="text"
+                              value={settingsForm.heroStatsNumber || ''}
+                              onChange={(e) => setSettingsForm({ ...settingsForm, heroStatsNumber: e.target.value })}
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                            />
                           </div>
-                          <div className="flex items-center gap-2">
-                            <select
-                              value={order.status}
-                              onChange={(e) =>
-                                void handleUpdateOrderStatus(order.id, e.target.value as OrderStatus)
-                              }
-                              className="bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs font-bold text-gray-800 outline-none"
-                            >
-                              {Object.entries(ORDER_STATUS_LABELS).map(([val, label]) => (
-                                <option key={val} value={val}>
-                                  {label}
-                                </option>
-                              ))}
-                            </select>
-                            <button
-                              onClick={() => void handleDeleteOrder(order.id)}
-                              className="p-2 text-gray-400 hover:text-red-500 rounded-xl hover:bg-red-50 transition-colors"
-                              title="Excluir pedido"
-                            >
-                              <Trash2 size={15} />
-                            </button>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">
+                              Selo (Título)
+                            </label>
+                            <input
+                              type="text"
+                              value={settingsForm.heroStatsTitle || ''}
+                              onChange={(e) => setSettingsForm({ ...settingsForm, heroStatsTitle: e.target.value })}
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                            />
                           </div>
-                        </div>
-
-                        <div className="flex flex-wrap gap-2">
-                          {order.items.map((item) => (
-                            <span
-                              key={item.id}
-                              className="bg-white border border-gray-200 px-3 py-1.5 rounded-xl text-xs font-medium text-gray-700"
-                            >
-                              {item.quantity}x {item.name} — R${' '}
-                              {(item.price * item.quantity).toLocaleString('pt-BR', {
-                                minimumFractionDigits: 2,
-                              })}
-                            </span>
-                          ))}
-                        </div>
-
-                        {order.notes && (
-                          <p className="text-xs text-gray-600 bg-white p-3 rounded-xl border border-gray-100">
-                            Obs: {order.notes}
-                          </p>
-                        )}
-
-                        <div className="text-right font-black text-sm text-gray-900">
-                          Total: R$ {order.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">
+                              Selo (Subtítulo)
+                            </label>
+                            <input
+                              type="text"
+                              value={settingsForm.heroStatsSubtitle || ''}
+                              onChange={(e) => setSettingsForm({ ...settingsForm, heroStatsSubtitle: e.target.value })}
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                            />
+                          </div>
                         </div>
                       </div>
-                    ))
-                  )}
-                </div>
-              )}
 
-              {activeTab === 'reviews' && (
-                <div className="space-y-3">
-                  {reviews.map((rev) => (
-                    <div
-                      key={rev.id}
-                      className="flex items-start justify-between gap-4 p-4 bg-gray-50 rounded-2xl border border-gray-100"
-                    >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold text-gray-900">{rev.author}</span>
-                          <span className="text-xs text-amber-500 font-bold">★ {rev.rating}</span>
+                      <div className="space-y-6">
+                        <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
+                          <h3 className="text-sm font-bold text-slate-900 pb-2 border-b border-slate-100">
+                            Catálogo, Categorias &amp; Como Funciona
+                          </h3>
+                          <div className="grid sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Título do Catálogo
+                              </label>
+                              <input
+                                type="text"
+                                value={settingsForm.catalogTitle || ''}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, catalogTitle: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Subtítulo do Catálogo
+                              </label>
+                              <input
+                                type="text"
+                                value={settingsForm.catalogSubtitle || ''}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, catalogSubtitle: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">
+                              Categorias (separadas por vírgula)
+                            </label>
+                            <input
+                              type="text"
+                              value={categoriesText}
+                              onChange={(e) => setCategoriesText(e.target.value)}
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                            />
+                          </div>
+
+                          <div className="grid sm:grid-cols-2 gap-3 pt-2">
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Título Como Funciona
+                              </label>
+                              <input
+                                type="text"
+                                value={settingsForm.howItWorksTitle || ''}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, howItWorksTitle: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Subtítulo Como Funciona
+                              </label>
+                              <input
+                                type="text"
+                                value={settingsForm.howItWorksSubtitle || ''}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, howItWorksSubtitle: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid sm:grid-cols-2 gap-3">
+                            {howItWorksSteps.map((step, idx) => (
+                              <div key={idx} className="bg-slate-50 p-3 rounded-xl border border-slate-200/80 space-y-2">
+                                <div className="flex gap-2">
+                                  <input
+                                    type="text"
+                                    value={step.step}
+                                    onChange={(e) => handleStepChange(idx, 'step', e.target.value)}
+                                    className="w-12 bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-center tabular-nums"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={step.title}
+                                    onChange={(e) => handleStepChange(idx, 'title', e.target.value)}
+                                    className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-bold"
+                                  />
+                                </div>
+                                <textarea
+                                  rows={2}
+                                  value={step.desc}
+                                  onChange={(e) => handleStepChange(idx, 'desc', e.target.value)}
+                                  className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs resize-none"
+                                />
+                              </div>
+                            ))}
+                          </div>
                         </div>
-                        <p className="text-xs text-gray-600 mt-1">{rev.text}</p>
-                        <span className="text-[10px] text-gray-400 mt-1 block">
-                          {new Date(rev.date).toLocaleDateString('pt-BR')}
-                        </span>
+
+                        <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
+                          <h3 className="text-sm font-bold text-slate-900 pb-2 border-b border-slate-100">
+                            Contato, Redes &amp; Rodapé
+                          </h3>
+                          <div className="grid sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Localização
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                value={settingsForm.location}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, location: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                WhatsApp (DDI+DDD+Número)
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                value={settingsForm.whatsappNumber}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, whatsappNumber: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none tabular-nums"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                E-mail de Contato
+                              </label>
+                              <input
+                                type="email"
+                                required
+                                value={settingsForm.contactEmail}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, contactEmail: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Link do Instagram
+                              </label>
+                              <input
+                                type="url"
+                                value={settingsForm.instagramUrl}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, instagramUrl: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Descrição do Rodapé
+                              </label>
+                              <input
+                                type="text"
+                                value={settingsForm.footerDescription || ''}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, footerDescription: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Copyright
+                              </label>
+                              <input
+                                type="text"
+                                value={settingsForm.footerCopyright || ''}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, footerCopyright: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                              />
+                            </div>
+                          </div>
+                        </div>
                       </div>
+                    </div>
+
+                    <div className="sticky bottom-0 bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl p-4 flex items-center justify-between gap-4 shadow-sm">
+                      <p className="text-xs text-slate-500">
+                        As alterações publicadas atualizam imediatamente para todos os visitantes.
+                      </p>
                       <button
-                        onClick={() => void handleDeleteReview(rev.id)}
-                        className="p-2 text-gray-400 hover:text-red-500 rounded-xl hover:bg-red-50"
-                        title="Excluir depoimento"
+                        type="submit"
+                        disabled={isSaving}
+                        className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-6 py-3 rounded-xl text-xs font-bold whitespace-nowrap"
                       >
-                        <Trash2 size={15} />
+                        <Save size={15} />
+                        {isSaving ? 'Salvando...' : 'Publicar Alterações'}
                       </button>
                     </div>
-                  ))}
-                </div>
-              )}
+                  </form>
+                )}
+
+                {/* ORDERS TAB */}
+                {activeTab === 'orders' && (
+                  <div className="space-y-4">
+                    <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div className="relative flex-1 max-w-md">
+                        <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type="text"
+                          value={orderSearch}
+                          onChange={(e) => setOrderSearch(e.target.value)}
+                          placeholder="Buscar pedido por cliente ou e-mail..."
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2 text-sm outline-none focus:border-pink-400"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                        {[
+                          { id: 'all', label: 'Todos' },
+                          { id: 'saved', label: 'Salvos' },
+                          { id: 'sent_whatsapp', label: 'WhatsApp' },
+                          { id: 'confirmed', label: 'Confirmados' },
+                          { id: 'completed', label: 'Concluídos' },
+                        ].map((st) => (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => setOrderStatusFilter(st.id as 'all' | OrderStatus)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap ${
+                              orderStatusFilter === st.id
+                                ? 'bg-slate-900 text-white'
+                                : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {st.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {filteredAdminOrders.length === 0 ? (
+                      <div className="bg-white border border-slate-200 rounded-2xl py-16 text-center text-slate-400">
+                        <ShoppingBag size={40} className="mx-auto mb-3 opacity-40" />
+                        <p className="font-medium text-sm">Nenhum pedido encontrado para este filtro.</p>
+                      </div>
+                    ) : (
+                      <div className="grid gap-4">
+                        {filteredAdminOrders.map((order) => {
+                          const phoneDigits = sanitizePhoneDigits(order.customerPhone);
+                          return (
+                            <div
+                              key={order.id}
+                              className="p-5 bg-white rounded-2xl border border-slate-200 space-y-3"
+                            >
+                              <div className="flex flex-wrap justify-between items-start gap-3">
+                                <div>
+                                  <p className="text-sm font-bold text-slate-900">{order.customerName}</p>
+                                  <p className="text-xs text-slate-500">
+                                    {order.customerEmail}
+                                    {order.customerPhone ? ` · WhatsApp: ${order.customerPhone}` : ''}
+                                  </p>
+                                  <p className="text-xs text-slate-400 mt-0.5 tabular-nums">
+                                    Salvo em {new Date(order.createdAt).toLocaleString('pt-BR')}
+                                    {order.eventDate ? ` · Data da festa: ${order.eventDate}` : ''}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  {phoneDigits && (
+                                    <a
+                                      href={`https://wa.me/${phoneDigits}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 px-3 py-1.5 rounded-xl text-xs font-bold"
+                                    >
+                                      WhatsApp
+                                      <ExternalLink size={12} />
+                                    </a>
+                                  )}
+                                  <select
+                                    value={order.status}
+                                    onChange={(e) =>
+                                      void handleUpdateOrderStatus(order.id, e.target.value as OrderStatus)
+                                    }
+                                    className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 outline-none"
+                                  >
+                                    {Object.entries(ORDER_STATUS_LABELS).map(([val, label]) => (
+                                      <option key={val} value={val}>
+                                        {label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <button
+                                    onClick={() => void handleDeleteOrder(order.id)}
+                                    className="p-2 text-slate-400 hover:text-red-600 rounded-xl hover:bg-red-50 transition-colors"
+                                    title="Excluir pedido"
+                                  >
+                                    <Trash2 size={15} />
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap gap-2">
+                                {order.items.map((item) => (
+                                  <span
+                                    key={item.id}
+                                    className="bg-slate-50 border border-slate-200/80 px-3 py-1.5 rounded-xl text-xs font-medium text-slate-700 tabular-nums"
+                                  >
+                                    {item.quantity}x {item.name} — R${' '}
+                                    {(item.price * item.quantity).toLocaleString('pt-BR', {
+                                      minimumFractionDigits: 2,
+                                    })}
+                                  </span>
+                                ))}
+                              </div>
+
+                              {order.notes && (
+                                <p className="text-xs text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-200/70">
+                                  Observações: {order.notes}
+                                </p>
+                              )}
+
+                              <div className="text-right font-bold text-sm text-slate-900 tabular-nums">
+                                Total: R$ {order.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* REVIEWS TAB */}
+                {activeTab === 'reviews' && (
+                  <div className="space-y-4">
+                    {editingReview ? (
+                      <form
+                        onSubmit={(e) => void handleSaveReview(e)}
+                        className="max-w-2xl space-y-4 bg-white p-6 rounded-2xl border border-slate-200"
+                      >
+                        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                          <h3 className="text-base font-display font-bold text-slate-900">
+                            {isCreatingReview ? 'Novo Depoimento' : 'Editar Depoimento'}
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingReview(null);
+                              setIsCreatingReview(false);
+                            }}
+                            className="text-xs font-semibold text-slate-500 hover:text-slate-900"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600 mb-1">
+                            Nome do Cliente
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={editingReview.author}
+                            onChange={(e) => setEditingReview({ ...editingReview, author: e.target.value })}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600 mb-1">
+                            Avaliação (1 a 5 estrelas)
+                          </label>
+                          <div className="flex gap-2">
+                            {[1, 2, 3, 4, 5].map((star) => (
+                              <button
+                                key={star}
+                                type="button"
+                                onClick={() => setEditingReview({ ...editingReview, rating: star })}
+                                className={`p-2 rounded-xl border ${
+                                  editingReview.rating >= star
+                                    ? 'bg-amber-50 border-amber-300 text-amber-500'
+                                    : 'bg-white border-slate-200 text-slate-300'
+                                }`}
+                              >
+                                <Star size={16} className="fill-current" />
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600 mb-1">
+                            Mensagem
+                          </label>
+                          <textarea
+                            rows={3}
+                            required
+                            value={editingReview.text}
+                            onChange={(e) => setEditingReview({ ...editingReview, text: e.target.value })}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm outline-none resize-none"
+                          />
+                        </div>
+
+                        <div className="flex justify-end">
+                          <button
+                            type="submit"
+                            disabled={isSaving}
+                            className="flex items-center gap-2 bg-slate-900 text-white px-6 py-2.5 rounded-xl text-xs font-bold"
+                          >
+                            <Save size={15} />
+                            Salvar Depoimento
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <>
+                        <div className="bg-white border border-slate-200 rounded-2xl p-4 flex justify-between items-center gap-4">
+                          <p className="text-xs text-slate-500">
+                            Adicione, edite ou remova depoimentos exibidos na página inicial.
+                          </p>
+                          <button
+                            onClick={() => {
+                              setIsCreatingReview(true);
+                              setEditingReview({
+                                id: '',
+                                author: '',
+                                text: '',
+                                rating: 5,
+                                date: new Date().toISOString(),
+                              });
+                            }}
+                            className="flex items-center gap-2 bg-slate-900 text-white px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap"
+                          >
+                            <Plus size={15} />
+                            Novo Depoimento
+                          </button>
+                        </div>
+
+                        <div className="grid md:grid-cols-2 gap-4">
+                          {reviews.map((rev) => (
+                            <div
+                              key={rev.id}
+                              className="flex items-start justify-between gap-4 p-5 bg-white rounded-2xl border border-slate-200"
+                            >
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="text-sm font-bold text-slate-900">{rev.author}</span>
+                                  <span className="text-xs text-amber-500 font-bold tabular-nums">
+                                    ★ {rev.rating}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">{rev.text}</p>
+                                <span className="text-[11px] text-slate-400 mt-2 block tabular-nums">
+                                  {new Date(rev.date).toLocaleDateString('pt-BR')}
+                                </span>
+                              </div>
+                              <div className="flex gap-1.5 shrink-0">
+                                <button
+                                  onClick={() => {
+                                    setIsCreatingReview(false);
+                                    setEditingReview({ ...rev });
+                                  }}
+                                  className="p-2 text-slate-500 hover:text-pink-600 rounded-xl hover:bg-slate-50"
+                                  title="Editar depoimento"
+                                >
+                                  <Pencil size={15} />
+                                </button>
+                                <button
+                                  onClick={() => void handleDeleteReview(rev.id)}
+                                  className="p-2 text-slate-400 hover:text-red-600 rounded-xl hover:bg-red-50"
+                                  title="Excluir depoimento"
+                                >
+                                  <Trash2 size={15} />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {/* USERS TAB */}
+                {activeTab === 'users' && (
+                  <div className="space-y-4">
+                    <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="relative flex-1 max-w-md">
+                        <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type="text"
+                          value={userSearch}
+                          onChange={(e) => setUserSearch(e.target.value)}
+                          placeholder="Buscar usuário por nome ou e-mail..."
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2 text-sm outline-none focus:border-pink-400"
+                        />
+                      </div>
+                      <span className="text-xs text-slate-500 tabular-nums">
+                        {filteredUsers.length} usuário(s)
+                      </span>
+                    </div>
+
+                    {filteredUsers.length === 0 ? (
+                      <div className="bg-white border border-slate-200 rounded-2xl py-16 text-center text-slate-400">
+                        <Users size={40} className="mx-auto mb-3 opacity-40" />
+                        <p className="font-medium text-sm">Nenhum usuário encontrado.</p>
+                      </div>
+                    ) : (
+                      <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100">
+                        {filteredUsers.map((u) => {
+                          const isSelf = u.uid === currentAdmin?.uid;
+                          return (
+                            <div
+                              key={u.uid}
+                              className="flex flex-wrap items-center justify-between gap-4 p-4 sm:px-6"
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                {u.photoURL ? (
+                                  <img
+                                    src={getImageUrl(u.photoURL)}
+                                    alt={u.displayName}
+                                    className="w-10 h-10 rounded-full object-cover shrink-0 border border-slate-200"
+                                    referrerPolicy="no-referrer"
+                                  />
+                                ) : (
+                                  <div className="w-10 h-10 rounded-full bg-pink-100 text-pink-600 flex items-center justify-center font-bold text-sm shrink-0">
+                                    {u.displayName.charAt(0).toUpperCase()}
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                                    <span className="truncate">{u.displayName}</span>
+                                    <span className="text-xs font-medium text-slate-400">·</span>
+                                    <span
+                                      className={`text-xs font-semibold ${
+                                        u.role === 'admin' ? 'text-pink-600' : 'text-slate-500'
+                                      }`}
+                                    >
+                                      {u.role === 'admin' ? 'Administrador' : 'Cliente'}
+                                    </span>
+                                    {isSelf && <span className="text-xs font-normal text-slate-400">(Você)</span>}
+                                  </div>
+                                  <p className="text-xs text-slate-500 truncate">
+                                    {u.email}
+                                    {u.phone ? ` · ${u.phone}` : ''}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                {!isSelf && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleToggleUserRole(u, u.role === 'admin' ? 'client' : 'admin')
+                                      }
+                                      className="flex items-center gap-1.5 bg-slate-100 hover:bg-pink-50 text-slate-800 hover:text-pink-600 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors"
+                                    >
+                                      <Shield size={13} />
+                                      {u.role === 'admin' ? 'Tornar Cliente' : 'Tornar Admin'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteUserDoc(u.uid)}
+                                      className="p-2 text-slate-400 hover:text-red-600 rounded-xl hover:bg-red-50"
+                                      title="Remover usuário do banco"
+                                    >
+                                      <Trash2 size={15} />
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
-          </motion.div>
-        </>
+          </div>
+        </motion.div>
       )}
     </AnimatePresence>
   );

@@ -5,6 +5,7 @@
 
 import { X } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { getGoogleDriveFallbackUrl } from '../utils/image';
 
 interface ImageModalProps {
   isOpen: boolean;
@@ -42,9 +43,20 @@ export default function ImageModal({ isOpen, onClose, imageSrc, imageAlt }: Imag
             
             <div className="relative overflow-hidden bg-gray-50 flex items-center justify-center min-w-[320px] md:min-w-[600px] min-h-[320px]">
               <img
+                key={imageSrc}
                 src={imageSrc}
                 alt={imageAlt}
+                referrerPolicy="no-referrer"
                 className="max-w-full max-h-[82vh] object-contain block select-none px-4 md:px-0"
+                onError={(e) => {
+                  const target = e.target as HTMLImageElement;
+                  const attempt = Number(target.dataset.driveAttempt || '0') + 1;
+                  const alt = getGoogleDriveFallbackUrl(imageSrc, attempt);
+                  if (alt) {
+                    target.dataset.driveAttempt = String(attempt);
+                    target.src = alt;
+                  }
+                }}
               />
             </div>
             

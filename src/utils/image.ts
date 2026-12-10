@@ -3,19 +3,96 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+const SAFE_DATA_IMAGE_REGEX = /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
+export function extractGoogleDriveFileId(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+
+    if (host === 'drive.google.com' || host === 'docs.google.com') {
+      const fileMatch = parsed.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/);
+      if (fileMatch?.[1]) return fileMatch[1];
+
+      const dMatch = parsed.pathname.match(/\/d\/([a-zA-Z0-9_-]{10,})/);
+      if (dMatch?.[1]) return dMatch[1];
+
+      const idParam = parsed.searchParams.get('id');
+      if (idParam && /^[a-zA-Z0-9_-]{10,}$/.test(idParam)) return idParam;
+    }
+
+    if (host === 'lh3.googleusercontent.com') {
+      const lhMatch = parsed.pathname.match(/\/d\/([a-zA-Z0-9_-]{10,})/);
+      if (lhMatch?.[1]) return lhMatch[1];
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function normalizeImageForStorage(imagePath: string | undefined): string {
+  if (!imagePath) return '';
+  const trimmed = imagePath.trim();
+  if (!trimmed) return '';
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    const driveId = extractGoogleDriveFileId(trimmed);
+    if (driveId) {
+      return `https://drive.google.com/thumbnail?id=${driveId}&sz=w1000`;
+    }
+  }
+  return trimmed;
+}
+
+export function getGoogleDriveFallbackUrl(imagePath: string | undefined, attempt: number): string | null {
+  if (!imagePath) return null;
+  const driveId = extractGoogleDriveFileId(imagePath.trim());
+  if (!driveId) return null;
+
+  if (attempt === 1) {
+    return `https://lh3.googleusercontent.com/d/${driveId}=w1000`;
+  }
+  if (attempt === 2) {
+    return `https://drive.google.com/uc?export=view&id=${driveId}`;
+  }
+  return null;
+}
+
 export const getImageUrl = (imagePath: string | undefined): string => {
   if (!imagePath) return '';
-  
-  if (imagePath.startsWith('http') || imagePath.startsWith('data:')) {
-    return imagePath;
+
+  const trimmed = imagePath.trim();
+  if (!trimmed) return '';
+
+  if (SAFE_DATA_IMAGE_REGEX.test(trimmed)) {
+    return trimmed;
   }
-  
-  // Ensure we don't have double slashes
-  const baseUrl = import.meta.env.BASE_URL.endsWith('/') 
-    ? import.meta.env.BASE_URL 
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        const driveId = extractGoogleDriveFileId(trimmed);
+        if (driveId) {
+          return `https://drive.google.com/thumbnail?id=${driveId}&sz=w1000`;
+        }
+        return parsed.toString();
+      }
+    } catch {
+      return '';
+    }
+  }
+
+  // Reject dangerous schemes (javascript:, data:image/svg+xml, vbscript:) or protocol-relative URLs
+  if (trimmed.includes(':') || trimmed.startsWith('//') || trimmed.includes('..')) {
+    return '';
+  }
+
+  const baseUrl = import.meta.env.BASE_URL.endsWith('/')
+    ? import.meta.env.BASE_URL
     : `${import.meta.env.BASE_URL}/`;
-    
-  const cleanPath = imagePath.startsWith('/') ? imagePath.slice(1) : imagePath;
-  
+
+  const cleanPath = trimmed.replace(/^\/+/, '');
   return `${baseUrl}${cleanPath}`;
 };

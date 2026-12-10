@@ -7,7 +7,7 @@ import { Plus, Minus, ShoppingCart, Pencil } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useState } from 'react';
 import { Product } from '../types';
-import { getImageUrl } from '../utils/image';
+import { getImageUrl, getGoogleDriveFallbackUrl } from '../utils/image';
 
 interface ProductCardProps {
   product: Product;
@@ -44,11 +44,20 @@ export default function ProductCard({
         onClick={() => onImageClick?.(product.image, product.name)}
       >
         <img
+          key={product.image}
           src={getImageUrl(product.image)}
           alt={product.name}
+          referrerPolicy="no-referrer"
           className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover/img:scale-110"
           onError={(e) => {
             const target = e.target as HTMLImageElement;
+            const driveAttempt = Number(target.dataset.driveAttempt || '0') + 1;
+            const driveAlt = getGoogleDriveFallbackUrl(product.image, driveAttempt);
+            if (driveAlt) {
+              target.dataset.driveAttempt = String(driveAttempt);
+              target.src = driveAlt;
+              return;
+            }
             if (!target.dataset.retried && !product.image.startsWith('http') && !product.image.startsWith('data:')) {
               target.dataset.retried = '1';
               const cleanName = product.image.replace(/^\/+/, '');
