@@ -29,6 +29,7 @@
         "category": { "type": "string", "maxLength": 80 },
         "image": { "type": "string", "maxLength": 400000 },
         "stock": { "type": "number" },
+        "pickupOnly": { "type": "boolean" },
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "name", "description", "price", "category", "image"]
@@ -75,6 +76,10 @@
         "customerName": { "type": "string", "maxLength": 120 },
         "customerEmail": { "type": "string", "maxLength": 200 },
         "customerPhone": { "type": "string", "maxLength": 30 },
+        "notifyOnAccept": { "type": "boolean" },
+        "paymentMethod": { "type": "string", "enum": ["pix", "credit_card", "debit_card", "cash", "transfer"] },
+        "fulfillmentType": { "type": "string", "enum": ["pickup", "delivery"] },
+        "deliveryAddress": { "type": "string", "maxLength": 240 },
         "items": { "type": "array" },
         "total": { "type": "number" },
         "eventDate": { "type": "string", "maxLength": 40 },

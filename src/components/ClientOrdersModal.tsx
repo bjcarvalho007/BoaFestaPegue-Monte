@@ -4,14 +4,32 @@
  */
 
 import { motion, AnimatePresence } from 'motion/react';
-import { X, ShoppingBag, RotateCcw, Calendar, Clock, Trash2, Sparkles } from 'lucide-react';
+import {
+  X,
+  ShoppingBag,
+  RotateCcw,
+  Calendar,
+  Clock,
+  Trash2,
+  Sparkles,
+  CreditCard,
+  MapPin,
+  Phone,
+  CheckCircle2,
+  AlertTriangle,
+} from 'lucide-react';
 import { SavedOrder, OrderStatus } from '../types';
 import { getImageUrl } from '../utils/image';
+import {
+  PAYMENT_METHOD_LABELS,
+  FULFILLMENT_TYPE_LABELS,
+} from '../services/firebaseService';
 
 interface ClientOrdersModalProps {
   isOpen: boolean;
   onClose: () => void;
   orders: SavedOrder[];
+  storeLocation?: string;
   onReorder: (order: SavedOrder) => void;
   onDeleteOrder: (orderId: string) => void;
 }
@@ -28,6 +46,7 @@ export default function ClientOrdersModal({
   isOpen,
   onClose,
   orders,
+  storeLocation = 'Araguaína - TO',
   onReorder,
   onDeleteOrder,
 }: ClientOrdersModalProps) {
@@ -81,10 +100,20 @@ export default function ClientOrdersModal({
               ) : (
                 orders.map((order) => {
                   const badge = STATUS_BADGES[order.status] || STATUS_BADGES.saved;
+                  const paymentLabel = order.paymentMethod
+                    ? PAYMENT_METHOD_LABELS[order.paymentMethod]
+                    : null;
+                  const fulfillmentLabel = order.fulfillmentType
+                    ? FULFILLMENT_TYPE_LABELS[order.fulfillmentType]
+                    : null;
                   return (
                     <div
                       key={order.id}
-                      className="p-5 bg-gray-50 rounded-3xl border border-gray-100 space-y-4"
+                      className={`p-5 rounded-3xl border space-y-4 ${
+                        order.status === 'confirmed'
+                          ? 'bg-emerald-50/40 border-emerald-200'
+                          : 'bg-gray-50 border-gray-100'
+                      }`}
                     >
                       <div className="flex flex-wrap justify-between items-start gap-2">
                         <div>
@@ -125,6 +154,27 @@ export default function ClientOrdersModal({
                         </button>
                       </div>
 
+                      {order.status === 'confirmed' && (
+                        <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-start gap-2">
+                          <CheckCircle2 size={15} className="text-emerald-600 shrink-0 mt-0.5" />
+                          <span>
+                            Seu pedido foi <strong>ACEITO</strong>!{' '}
+                            {order.fulfillmentType === 'delivery'
+                              ? `Entrega combinada para: ${order.deliveryAddress || 'seu endereço'}.`
+                              : `Retirada no local (${storeLocation}) na data e horário marcados.`}
+                          </span>
+                        </div>
+                      )}
+
+                      {order.status === 'rejected' && (
+                        <div className="p-3 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-start gap-2">
+                          <AlertTriangle size={15} className="shrink-0 mt-0.5" />
+                          <span>
+                            Infelizmente este horário ou kit ficou indisponível. Escolha outra data ou fale conosco no WhatsApp.
+                          </span>
+                        </div>
+                      )}
+
                       <div className="space-y-2.5">
                         {order.items.map((item) => (
                           <div
@@ -152,6 +202,35 @@ export default function ClientOrdersModal({
                           </div>
                         ))}
                       </div>
+
+                      {(paymentLabel || fulfillmentLabel || order.deliveryAddress || order.customerPhone) && (
+                        <div className="grid sm:grid-cols-2 gap-2 text-[11px] text-gray-600 bg-white p-3 rounded-2xl border border-gray-100">
+                          {paymentLabel && (
+                            <span className="flex items-center gap-1.5">
+                              <CreditCard size={12} className="text-pink-500 shrink-0" />
+                              Pagamento: <strong className="text-gray-900">{paymentLabel}</strong>
+                            </span>
+                          )}
+                          {fulfillmentLabel && (
+                            <span className="flex items-center gap-1.5">
+                              <MapPin size={12} className="text-pink-500 shrink-0" />
+                              Modalidade: <strong className="text-gray-900">{fulfillmentLabel}</strong>
+                            </span>
+                          )}
+                          {order.deliveryAddress && (
+                            <span className="flex items-center gap-1.5 sm:col-span-2">
+                              <MapPin size={12} className="text-pink-500 shrink-0" />
+                              Local: <strong className="text-gray-900">{order.deliveryAddress}</strong>
+                            </span>
+                          )}
+                          {order.customerPhone && (
+                            <span className="flex items-center gap-1.5 sm:col-span-2">
+                              <Phone size={12} className="text-pink-500 shrink-0" />
+                              Contato para aviso: <strong className="text-gray-900">{order.customerPhone}</strong>
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                       {order.notes && (
                         <p className="text-xs text-gray-500 bg-white px-3.5 py-2.5 rounded-xl border border-gray-100">

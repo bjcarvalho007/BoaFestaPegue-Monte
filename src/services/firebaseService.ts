@@ -57,7 +57,22 @@ import {
   UserRole,
   OrderStatus,
   AvailabilitySlot,
+  PaymentMethod,
+  FulfillmentType,
 } from '../types';
+
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+  pix: 'Pix',
+  credit_card: 'Cartão de Crédito',
+  debit_card: 'Cartão de Débito',
+  cash: 'Dinheiro na Retirada/Entrega',
+  transfer: 'Transferência Bancária',
+};
+
+export const FULFILLMENT_TYPE_LABELS: Record<FulfillmentType, string> = {
+  pickup: 'Retirada no Local',
+  delivery: 'Entrega no Endereço',
+};
 import { CONTACT_EMAIL, WHATSAPP_NUMBER } from '../constants';
 import { CATEGORIES } from '../data/mockData';
 import { sanitizeExternalUrl, sanitizeMailtoEmail } from '../utils/security';
@@ -502,6 +517,7 @@ export async function saveProduct(product: Product): Promise<void> {
     description: product.description.trim().slice(0, 1000),
     price: Math.max(0, Number(product.price) || 0),
     stock: normalizeProductStock(product.stock),
+    pickupOnly: Boolean(product.pickupOnly),
     category: product.category.trim().slice(0, 80) || 'Festa',
     image: safeImage,
     updatedAt: new Date().toISOString(),
@@ -522,6 +538,7 @@ export async function seedInitialProducts(products: Product[]): Promise<void> {
       description: product.description.trim().slice(0, 1000),
       price: Math.max(0, Number(product.price) || 0),
       stock: normalizeProductStock(product.stock),
+      pickupOnly: Boolean(product.pickupOnly),
       category: product.category.trim().slice(0, 80) || 'Festa',
       image: normalizeImageForStorage(product.image).slice(0, 400000),
       updatedAt: now,
@@ -817,11 +834,17 @@ export async function saveOrder(
   const createdAt = new Date().toISOString();
   const cleanEventDate = order.eventDate?.trim().slice(0, 40) || '';
   const cleanEventTime = order.eventTime?.trim().slice(0, 20) || '';
+  const cleanPhone = order.customerPhone?.trim().slice(0, 30) || '';
+  const cleanAddress = order.deliveryAddress?.trim().slice(0, 240) || '';
   const payload = {
     userId: order.userId,
     customerName: order.customerName.slice(0, 120),
     customerEmail: order.customerEmail.slice(0, 200),
-    ...(order.customerPhone ? { customerPhone: order.customerPhone.slice(0, 30) } : {}),
+    ...(cleanPhone ? { customerPhone: cleanPhone } : {}),
+    ...(typeof order.notifyOnAccept === 'boolean' ? { notifyOnAccept: order.notifyOnAccept } : {}),
+    ...(order.paymentMethod ? { paymentMethod: order.paymentMethod } : {}),
+    ...(order.fulfillmentType ? { fulfillmentType: order.fulfillmentType } : {}),
+    ...(cleanAddress ? { deliveryAddress: cleanAddress } : {}),
     items: order.items.slice(0, 50),
     total: Number(order.total) || 0,
     ...(cleanEventDate ? { eventDate: cleanEventDate } : {}),

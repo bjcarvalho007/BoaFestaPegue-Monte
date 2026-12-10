@@ -131,6 +131,11 @@ export default function ProductCard({
             : maxStock === 1
               ? '1 unidade disponível'
               : `${maxStock} unidades disponíveis`}
+          {maxStock > 0 && (
+            <span className="text-gray-400 font-medium">
+              {product.pickupOnly ? ' · Somente retirada' : ' · Retirada ou entrega'}
+            </span>
+          )}
         </p>
 
         <div className="mt-auto space-y-3 md:space-y-4">

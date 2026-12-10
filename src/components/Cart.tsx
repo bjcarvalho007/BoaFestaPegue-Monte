@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   X,
   Trash2,
@@ -15,13 +15,28 @@ import {
   AlertTriangle,
   Calendar,
   Clock,
+  MapPin,
+  Phone,
+  CreditCard,
+  Truck,
+  Store,
+  Bell,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { CartItem, Product, UserProfile, AvailabilitySlot } from '../types';
+import {
+  CartItem,
+  Product,
+  UserProfile,
+  AvailabilitySlot,
+  PaymentMethod,
+  FulfillmentType,
+} from '../types';
 import { getImageUrl } from '../utils/image';
 import {
   getReservedQuantityForSlot,
   normalizeProductStock,
+  PAYMENT_METHOD_LABELS,
+  FULFILLMENT_TYPE_LABELS,
 } from '../services/firebaseService';
 
 interface CartProps {
@@ -30,6 +45,7 @@ interface CartProps {
   items: CartItem[];
   products: Product[];
   availabilitySlots: AvailabilitySlot[];
+  storeLocation: string;
   onRemove: (id: string) => void;
   onUpdateQuantity: (id: string, quantity: number) => void;
   whatsappNumber: string;
@@ -38,6 +54,11 @@ interface CartProps {
   onSaveOrder: (details: {
     eventDate?: string;
     eventTime?: string;
+    customerPhone?: string;
+    notifyOnAccept?: boolean;
+    paymentMethod?: PaymentMethod;
+    fulfillmentType?: FulfillmentType;
+    deliveryAddress?: string;
     notes?: string;
     status: 'saved' | 'sent_whatsapp';
   }) => Promise<void>;
@@ -49,6 +70,7 @@ export default function Cart({
   items,
   products,
   availabilitySlots,
+  storeLocation,
   onRemove,
   onUpdateQuantity,
   whatsappNumber,
@@ -58,23 +80,48 @@ export default function Cart({
 }: CartProps) {
   const [eventDate, setEventDate] = useState('');
   const [eventTime, setEventTime] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [notifyOnAccept, setNotifyOnAccept] = useState(true);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pix');
+  const [fulfillmentType, setFulfillmentType] = useState<FulfillmentType>('pickup');
+  const [deliveryAddress, setDeliveryAddress] = useState('');
   const [notes, setNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (userProfile?.phone && !customerPhone) {
+      setCustomerPhone(userProfile.phone);
+    }
+    if (userProfile?.address && !deliveryAddress) {
+      setDeliveryAddress(userProfile.address);
+    }
+  }, [userProfile, customerPhone, deliveryAddress]);
+
   const todayIso = new Date().toISOString().split('T')[0];
   const total = items.reduce((acc, item) => acc + item.price * item.quantity, 0);
+
+  const pickupOnlyItems = useMemo(() => {
+    return items.filter((item) => {
+      const liveProduct = products.find((p) => p.id === item.id);
+      return Boolean(liveProduct?.pickupOnly ?? item.pickupOnly);
+    });
+  }, [items, products]);
+
+  const hasPickupOnlyItem = pickupOnlyItems.length > 0;
+  const effectiveFulfillmentType: FulfillmentType = hasPickupOnlyItem ? 'pickup' : fulfillmentType;
 
   const itemAvailability = useMemo(() => {
     const map: Record<
       string,
-      { totalStock: number; reserved: number; available: number; hasConflict: boolean }
+      { totalStock: number; reserved: number; available: number; hasConflict: boolean; pickupOnly: boolean }
     > = {};
 
     for (const item of items) {
       const liveProduct = products.find((p) => p.id === item.id);
       const totalStock = normalizeProductStock(liveProduct?.stock ?? item.stock);
+      const pickupOnly = Boolean(liveProduct?.pickupOnly ?? item.pickupOnly);
       const reserved = eventDate
         ? getReservedQuantityForSlot(availabilitySlots, item.id, eventDate, eventTime)
         : 0;
@@ -84,6 +131,7 @@ export default function Cart({
         reserved,
         available,
         hasConflict: item.quantity > available,
+        pickupOnly,
       };
     }
 
@@ -91,6 +139,8 @@ export default function Cart({
   }, [items, products, availabilitySlots, eventDate, eventTime]);
 
   const hasAnyConflict = items.some((item) => itemAvailability[item.id]?.hasConflict);
+  const needsDeliveryAddress =
+    effectiveFulfillmentType === 'delivery' && !deliveryAddress.trim();
 
   const buildWhatsAppUrl = () => {
     const itemsList = items
@@ -100,11 +150,21 @@ export default function Cart({
       )
       .join('\n');
 
+    const activePhone = customerPhone.trim() || userProfile?.phone || '';
+    const locationLine =
+      effectiveFulfillmentType === 'delivery'
+        ? `Endereço de Entrega / Local: ${deliveryAddress.trim()}`
+        : `Retirada no Local: ${storeLocation}${deliveryAddress.trim() ? ` (Local da festa: ${deliveryAddress.trim()})` : ''}`;
+
     const extraInfo = [
       userProfile ? `Cliente: ${userProfile.displayName} (${userProfile.email})` : '',
-      userProfile?.phone ? `WhatsApp do Cliente: ${userProfile.phone}` : '',
+      activePhone ? `Contato para Aviso: ${activePhone}` : '',
       eventDate ? `Data da Festa: ${eventDate}` : '',
       eventTime ? `Horário: ${eventTime}` : '',
+      `Pagamento: ${PAYMENT_METHOD_LABELS[paymentMethod]}`,
+      `Modalidade: ${FULFILLMENT_TYPE_LABELS[effectiveFulfillmentType]}`,
+      locationLine,
+      notifyOnAccept ? 'Aviso de Confirmação: Sim (Site e Contato)' : '',
       notes ? `Observações: ${notes}` : '',
     ]
       .filter(Boolean)
@@ -133,7 +193,17 @@ export default function Cart({
     }
     setIsSaving(true);
     try {
-      await onSaveOrder({ eventDate, eventTime, notes, status: 'saved' });
+      await onSaveOrder({
+        eventDate,
+        eventTime,
+        customerPhone: customerPhone.trim(),
+        notifyOnAccept,
+        paymentMethod,
+        fulfillmentType: effectiveFulfillmentType,
+        deliveryAddress: deliveryAddress.trim(),
+        notes,
+        status: 'saved',
+      });
       setSavedNotice('Compra salva em "Minhas Compras"!');
       setTimeout(() => setSavedNotice(null), 3500);
     } finally {
@@ -146,6 +216,10 @@ export default function Cart({
       setValidationError('Informe a data e o horário da festa para verificar disponibilidade.');
       return;
     }
+    if (needsDeliveryAddress) {
+      setValidationError('Informe o endereço completo para a entrega dos kits.');
+      return;
+    }
     if (hasAnyConflict) {
       setValidationError(
         'Um ou mais kits ultrapassam a quantidade disponível para esta data e horário.'
@@ -153,20 +227,42 @@ export default function Cart({
       return;
     }
     if (!userProfile) {
-      onOpenAuth('Entre na sua conta para enviar o pedido e reservar a data.');
+      onOpenAuth('Entre na sua conta para enviar o pedido e acompanhar a confirmação pelo site.');
     }
   };
 
   const handleWhatsAppClick = () => {
-    if (items.length === 0 || !userProfile || !eventDate || !eventTime || hasAnyConflict) {
+    if (
+      items.length === 0 ||
+      !userProfile ||
+      !eventDate ||
+      !eventTime ||
+      hasAnyConflict ||
+      needsDeliveryAddress
+    ) {
       return;
     }
     setValidationError(null);
-    void onSaveOrder({ eventDate, eventTime, notes, status: 'sent_whatsapp' });
+    void onSaveOrder({
+      eventDate,
+      eventTime,
+      customerPhone: customerPhone.trim(),
+      notifyOnAccept,
+      paymentMethod,
+      fulfillmentType: effectiveFulfillmentType,
+      deliveryAddress: deliveryAddress.trim(),
+      notes,
+      status: 'sent_whatsapp',
+    });
   };
 
   const canSendReservation = Boolean(
-    userProfile && eventDate && eventTime && !hasAnyConflict && items.length > 0
+    userProfile &&
+      eventDate &&
+      eventTime &&
+      !hasAnyConflict &&
+      !needsDeliveryAddress &&
+      items.length > 0
   );
 
   return (
@@ -225,6 +321,7 @@ export default function Cart({
                       reserved: 0,
                       available: 1,
                       hasConflict: false,
+                      pickupOnly: false,
                     };
                     return (
                       <div
@@ -268,6 +365,11 @@ export default function Cart({
                                   : `${info.available} unidade(s) livre(s) nesta data`
                                 : `${info.totalStock} unidade(s) em estoque`}
                             </p>
+                            {info.pickupOnly && (
+                              <p className="text-[10px] font-bold text-pink-600 mt-0.5">
+                                Somente retirada no local
+                              </p>
+                            )}
                           </div>
 
                           <div className="flex items-center justify-between mt-2">
@@ -308,7 +410,8 @@ export default function Cart({
                     );
                   })}
 
-                  <div className="pt-4 border-t border-gray-100 space-y-3">
+                  <div className="pt-4 border-t border-gray-100 space-y-4">
+                    {/* Data e Horário */}
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
@@ -353,6 +456,137 @@ export default function Cart({
                       </div>
                     )}
 
+                    {/* Retirada ou Entrega + Local */}
+                    <div className="space-y-2.5">
+                      <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                        Retirada ou Entrega *
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFulfillmentType('pickup');
+                            setValidationError(null);
+                          }}
+                          className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border text-xs font-bold transition-all ${
+                            effectiveFulfillmentType === 'pickup'
+                              ? 'bg-gray-900 text-white border-gray-900'
+                              : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                          }`}
+                        >
+                          <Store size={14} />
+                          Retirar no Local
+                        </button>
+                        <button
+                          type="button"
+                          disabled={hasPickupOnlyItem}
+                          onClick={() => {
+                            setFulfillmentType('delivery');
+                            setValidationError(null);
+                          }}
+                          className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border text-xs font-bold transition-all ${
+                            hasPickupOnlyItem
+                              ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
+                              : effectiveFulfillmentType === 'delivery'
+                                ? 'bg-gray-900 text-white border-gray-900'
+                                : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                          }`}
+                        >
+                          <Truck size={14} />
+                          Receber Entrega
+                        </button>
+                      </div>
+
+                      {hasPickupOnlyItem && (
+                        <p className="text-[11px] font-semibold text-pink-700 bg-pink-50 border border-pink-100 rounded-xl px-3 py-2">
+                          {pickupOnlyItems.map((p) => p.name).join(', ')} está disponível{' '}
+                          <strong>somente para retirada no local</strong>.
+                        </p>
+                      )}
+
+                      {effectiveFulfillmentType === 'pickup' ? (
+                        <div className="space-y-2">
+                          <div className="flex items-start gap-2 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-[11px] text-gray-600">
+                            <MapPin size={14} className="text-pink-500 shrink-0 mt-0.5" />
+                            <span>
+                              Ponto de retirada: <strong className="text-gray-900">{storeLocation}</strong>
+                            </span>
+                          </div>
+                          <input
+                            type="text"
+                            value={deliveryAddress}
+                            onChange={(e) => setDeliveryAddress(e.target.value)}
+                            placeholder="Local/Bairro onde será a festa (opcional)"
+                            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-pink-400"
+                          />
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
+                            <MapPin size={11} className="text-pink-500" />
+                            Endereço da Entrega / Local da Festa *
+                          </label>
+                          <input
+                            type="text"
+                            value={deliveryAddress}
+                            onChange={(e) => {
+                              setDeliveryAddress(e.target.value);
+                              setValidationError(null);
+                            }}
+                            placeholder="Rua, número, bairro e ponto de referência"
+                            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-pink-400"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Forma de Pagamento */}
+                    <div>
+                      <label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1.5">
+                        <CreditCard size={11} className="text-pink-500" />
+                        Forma de Pagamento
+                      </label>
+                      <select
+                        value={paymentMethod}
+                        onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-gray-800 outline-none focus:border-pink-400"
+                      >
+                        {Object.entries(PAYMENT_METHOD_LABELS).map(([val, label]) => (
+                          <option key={val} value={val}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Contato opcional para o site avisar */}
+                    <div className="space-y-2 bg-gray-50 border border-gray-200/80 rounded-2xl p-3.5">
+                      <label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                        <Phone size={11} className="text-pink-500" />
+                        Seu WhatsApp / Telefone para aviso (opcional)
+                      </label>
+                      <input
+                        type="tel"
+                        value={customerPhone}
+                        onChange={(e) => setCustomerPhone(e.target.value)}
+                        placeholder="(63) 99999-9999"
+                        className="w-full bg-white border border-gray-200 rounded-xl px-3.5 py-2 text-xs outline-none focus:border-pink-400"
+                      />
+                      <label className="flex items-start gap-2 text-[11px] text-gray-600 cursor-pointer pt-0.5">
+                        <input
+                          type="checkbox"
+                          checked={notifyOnAccept}
+                          onChange={(e) => setNotifyOnAccept(e.target.checked)}
+                          className="mt-0.5 accent-pink-500 rounded"
+                        />
+                        <span className="leading-snug flex items-center gap-1">
+                          <Bell size={11} className="text-pink-500 shrink-0" />
+                          Avise-me pelo site e WhatsApp assim que o pedido for aceito
+                        </span>
+                      </label>
+                    </div>
+
+                    {/* Observações */}
                     <div>
                       <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-400 mb-1">
                         Observações (opcional)
@@ -361,7 +595,7 @@ export default function Cart({
                         type="text"
                         value={notes}
                         onChange={(e) => setNotes(e.target.value)}
-                        placeholder="Ex: Nome ou idade para o painel"
+                        placeholder="Ex: Nome/idade no painel ou troco para dinheiro"
                         className="w-full bg-gray-50 border border-gray-100 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-pink-300"
                       />
                     </div>
@@ -425,7 +659,9 @@ export default function Cart({
                       ? 'Entrar para Reservar & WhatsApp'
                       : hasAnyConflict
                         ? 'Horário / Estoque Indisponível'
-                        : 'Informe Data e Hora para Reservar'}
+                        : needsDeliveryAddress
+                          ? 'Informe o Endereço de Entrega'
+                          : 'Informe Data e Hora para Reservar'}
                   </button>
                 )}
               </div>

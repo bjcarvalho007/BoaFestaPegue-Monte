@@ -35,6 +35,11 @@ import {
   XCircle,
   Calendar,
   Clock,
+  CreditCard,
+  MapPin,
+  Phone,
+  Store,
+  Truck,
 } from 'lucide-react';
 import {
   Product,
@@ -62,6 +67,8 @@ import {
   testFirestoreAdminAccess,
   fetchDriveFolderPhotos,
   normalizeProductStock,
+  PAYMENT_METHOD_LABELS,
+  FULFILLMENT_TYPE_LABELS,
 } from '../services/firebaseService';
 import { PRODUCTS } from '../data/mockData';
 import {
@@ -97,6 +104,7 @@ const EMPTY_PRODUCT: Product = {
   description: '',
   price: 40,
   stock: 1,
+  pickupOnly: false,
   category: 'Festa',
   image: '',
 };
@@ -1188,6 +1196,42 @@ export default function AdminDashboardModal({
                             </p>
 
                             <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1.5">
+                                Modalidade de Entrega deste Kit
+                              </label>
+                              <div className="grid sm:grid-cols-2 gap-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingProduct({ ...editingProduct, pickupOnly: false })
+                                  }
+                                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-bold transition-colors ${
+                                    !editingProduct.pickupOnly
+                                      ? 'bg-slate-900 text-white border-slate-900'
+                                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  <Truck size={14} />
+                                  Retirada ou Entrega
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingProduct({ ...editingProduct, pickupOnly: true })
+                                  }
+                                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-bold transition-colors ${
+                                    editingProduct.pickupOnly
+                                      ? 'bg-pink-600 text-white border-pink-600'
+                                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  <Store size={14} />
+                                  Somente Retirada no Local
+                                </button>
+                              </div>
+                            </div>
+
+                            <div>
                               <label className="block text-xs font-semibold text-slate-600 mb-1">
                                 Link da Foto (Google Drive, URL https:// ou envio direto)
                               </label>
@@ -1322,6 +1366,9 @@ export default function AdminDashboardModal({
                                       : `${normalizeProductStock(product.stock)} disp.`}
                                   </span>
                                 </div>
+                                <p className="text-[11px] font-medium text-slate-500 mt-1">
+                                  {product.pickupOnly ? 'Somente retirada no local' : 'Retirada ou entrega'}
+                                </p>
                                 <p className="text-xs text-slate-500 mt-1 line-clamp-2 flex-1">
                                   {product.description}
                                 </p>
@@ -1888,10 +1935,22 @@ export default function AdminDashboardModal({
                         {filteredAdminOrders.map((order) => {
                           const phoneDigits = sanitizePhoneDigits(order.customerPhone);
                           const isPendingApproval = order.status === 'sent_whatsapp';
+                          const paymentLabel = order.paymentMethod
+                            ? PAYMENT_METHOD_LABELS[order.paymentMethod]
+                            : null;
+                          const fulfillmentLabel = order.fulfillmentType
+                            ? FULFILLMENT_TYPE_LABELS[order.fulfillmentType]
+                            : null;
+                          const locationSummary =
+                            order.fulfillmentType === 'delivery'
+                              ? `Entrega em: ${order.deliveryAddress || 'endereço a combinar'}`
+                              : `Retirada no local (${storeSettings.location})`;
                           const whatsappReplyText = encodeURIComponent(
                             order.status === 'confirmed'
-                              ? `Olá ${order.customerName}! Sua reserva na ${storeSettings.storeName}${order.eventDate ? ` para o dia ${order.eventDate}${order.eventTime ? ` às ${order.eventTime}` : ''}` : ''} foi ACEITA! Estamos te esperando!`
-                              : `Olá ${order.customerName}! Recebemos seu pedido na ${storeSettings.storeName}${order.eventDate ? ` para o dia ${order.eventDate}${order.eventTime ? ` às ${order.eventTime}` : ''}` : ''}.`
+                              ? `Olá ${order.customerName}! Boa notícia: sua reserva na ${storeSettings.storeName}${order.eventDate ? ` para o dia ${order.eventDate}${order.eventTime ? ` às ${order.eventTime}` : ''}` : ''} foi ACEITA! ${locationSummary}${paymentLabel ? ` · Pagamento: ${paymentLabel}` : ''}. Estamos te esperando!`
+                              : order.status === 'rejected'
+                                ? `Olá ${order.customerName}! Sobre seu pedido na ${storeSettings.storeName}${order.eventDate ? ` para ${order.eventDate}` : ''}, infelizmente esse horário ficou indisponível. Podemos escolher outra data ou tema?`
+                                : `Olá ${order.customerName}! Recebemos seu pedido na ${storeSettings.storeName}${order.eventDate ? ` para o dia ${order.eventDate}${order.eventTime ? ` às ${order.eventTime}` : ''}` : ''}.`
                           );
                           return (
                             <div
@@ -1911,10 +1970,15 @@ export default function AdminDashboardModal({
                                         Verificar &amp; Aceitar
                                       </span>
                                     )}
+                                    {order.notifyOnAccept && (
+                                      <span className="text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full">
+                                        Cliente pediu aviso
+                                      </span>
+                                    )}
                                   </div>
                                   <p className="text-xs text-slate-500 mt-0.5">
                                     {order.customerEmail}
-                                    {order.customerPhone ? ` · WhatsApp: ${order.customerPhone}` : ''}
+                                    {order.customerPhone ? ` · Contato: ${order.customerPhone}` : ''}
                                   </p>
                                   <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 mt-1 tabular-nums">
                                     <span>Salvo em {new Date(order.createdAt).toLocaleString('pt-BR')}</span>
@@ -1970,7 +2034,9 @@ export default function AdminDashboardModal({
                                       rel="noopener noreferrer"
                                       className="inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 px-3 py-1.5 rounded-xl text-xs font-bold"
                                     >
-                                      WhatsApp
+                                      {order.status === 'confirmed'
+                                        ? 'Avisar Aceite no WhatsApp'
+                                        : 'WhatsApp'}
                                       <ExternalLink size={12} />
                                     </a>
                                   )}
@@ -2010,6 +2076,35 @@ export default function AdminDashboardModal({
                                   </span>
                                 ))}
                               </div>
+
+                              {(paymentLabel || fulfillmentLabel || order.deliveryAddress || order.customerPhone) && (
+                                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-200/70">
+                                  {paymentLabel && (
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <CreditCard size={13} className="text-pink-500 shrink-0" />
+                                      Pagamento: <strong className="text-slate-900">{paymentLabel}</strong>
+                                    </span>
+                                  )}
+                                  {fulfillmentLabel && (
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <MapPin size={13} className="text-pink-500 shrink-0" />
+                                      Modalidade: <strong className="text-slate-900">{fulfillmentLabel}</strong>
+                                    </span>
+                                  )}
+                                  {order.deliveryAddress && (
+                                    <span className="inline-flex items-center gap-1.5 sm:col-span-2">
+                                      <MapPin size={13} className="text-pink-500 shrink-0" />
+                                      Local: <strong className="text-slate-900">{order.deliveryAddress}</strong>
+                                    </span>
+                                  )}
+                                  {order.customerPhone && (
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <Phone size={13} className="text-pink-500 shrink-0" />
+                                      Contato: <strong className="text-slate-900">{order.customerPhone}</strong>
+                                    </span>
+                                  )}
+                                </div>
+                              )}
 
                               {order.notes && (
                                 <p className="text-xs text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-200/70">

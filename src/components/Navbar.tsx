@@ -38,6 +38,7 @@ interface NavbarProps {
   onOpenAdmin: () => void;
   onOpenAdminOrders?: () => void;
   pendingOrdersCount?: number;
+  clientConfirmedOrdersCount?: number;
   onLogout: () => void;
 }
 
@@ -56,6 +57,7 @@ export default function Navbar({
   onOpenAdmin,
   onOpenAdminOrders,
   pendingOrdersCount = 0,
+  clientConfirmedOrdersCount = 0,
   onLogout,
 }: NavbarProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -131,6 +133,21 @@ export default function Navbar({
                 <Bell size={18} className="animate-bounce" />
                 <span className="absolute -top-1 -right-1 bg-pink-600 text-white text-[9px] font-black min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center border-2 border-white tabular-nums">
                   {pendingOrdersCount}
+                </span>
+              </button>
+            )}
+
+            {!isAdmin && userProfile && clientConfirmedOrdersCount > 0 && (
+              <button
+                type="button"
+                onClick={onOpenOrders}
+                className="relative p-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-full transition-colors"
+                aria-label={`${clientConfirmedOrdersCount} pedido(s) aceito(s)`}
+                title="Seu pedido foi aceito!"
+              >
+                <Bell size={18} className="animate-bounce" />
+                <span className="absolute -top-1 -right-1 bg-emerald-600 text-white text-[9px] font-black min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center border-2 border-white tabular-nums">
+                  {clientConfirmedOrdersCount}
                 </span>
               </button>
             )}
@@ -233,10 +250,17 @@ export default function Navbar({
                             setIsAccountMenuOpen(false);
                             onOpenOrders();
                           }}
-                          className="w-full flex items-center gap-2.5 px-3 py-2.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 rounded-xl transition-colors"
+                          className="w-full flex items-center justify-between px-3 py-2.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 rounded-xl transition-colors"
                         >
-                          <History size={15} />
-                          Minhas Compras Salvas
+                          <span className="flex items-center gap-2.5">
+                            <History size={15} />
+                            Minhas Compras Salvas
+                          </span>
+                          {clientConfirmedOrdersCount > 0 && (
+                            <span className="bg-emerald-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded-full tabular-nums">
+                              {clientConfirmedOrdersCount}
+                            </span>
+                          )}
                         </button>
 
                         <button

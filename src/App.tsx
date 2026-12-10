@@ -18,7 +18,18 @@ import ClientOrdersModal from './components/ClientOrdersModal';
 import ClientProfileModal from './components/ClientProfileModal';
 import AdminDashboardModal, { AdminTab } from './components/AdminDashboardModal';
 import { PRODUCTS, REVIEWS } from './data/mockData';
-import { Product, CartItem, Review, StoreSettings, SavedOrder, UserProfile, AvailabilitySlot } from './types';
+import {
+  Product,
+  CartItem,
+  Review,
+  StoreSettings,
+  SavedOrder,
+  UserProfile,
+  AvailabilitySlot,
+  OrderStatus,
+  PaymentMethod,
+  FulfillmentType,
+} from './types';
 import { getImageUrl, getGoogleDriveFallbackUrl } from './utils/image';
 import { sanitizeExternalUrl, sanitizeMailtoEmail } from './utils/security';
 import { auth } from './firebase';
@@ -113,9 +124,11 @@ export default function App() {
   const [driveFolderPhotos, setDriveFolderPhotos] = useState<string[]>([]);
   const [heroSlideIndex, setHeroSlideIndex] = useState(0);
   const [isHeroPaused, setIsHeroPaused] = useState(false);
+  const [dismissedClientAlert, setDismissedClientAlert] = useState(false);
 
   const hasLoadedCartForUid = useRef<string | null>(null);
   const seenPendingOrderIdsRef = useRef<Set<string> | null>(null);
+  const seenClientOrderStatusesRef = useRef<Map<string, OrderStatus> | null>(null);
 
   const showToast = (msg: string) => {
     setAppToast(msg);
@@ -207,12 +220,37 @@ export default function App() {
   const isAdmin = userProfile?.role === 'admin';
 
   useEffect(() => {
-    if (!authReady || !uid) return;
+    if (!authReady || !uid) {
+      seenClientOrderStatusesRef.current = null;
+      return;
+    }
 
     const unsubOrders = subscribeToUserOrders(
       uid,
       (orders) => {
         clearPermissionChannel('userOrders');
+        const nextMap = new Map<string, OrderStatus>();
+        let newlyAccepted = false;
+        let newlyRejected = false;
+
+        for (const order of orders) {
+          nextMap.set(order.id, order.status);
+          const prevStatus = seenClientOrderStatusesRef.current?.get(order.id);
+          if (seenClientOrderStatusesRef.current !== null && prevStatus && prevStatus !== order.status) {
+            if (order.status === 'confirmed') newlyAccepted = true;
+            if (order.status === 'rejected') newlyRejected = true;
+          }
+        }
+
+        if (newlyAccepted) {
+          setDismissedClientAlert(false);
+          playAdminOrderChime();
+          showToast('Boa notícia! Seu pedido foi ACEITO!');
+        } else if (newlyRejected) {
+          showToast('Atualização: um pedido ficou indisponível neste horário.');
+        }
+
+        seenClientOrderStatusesRef.current = nextMap;
         setUserOrders(orders);
       },
       (detail) => reportPermissionDenied('userOrders', detail)
@@ -374,6 +412,11 @@ export default function App() {
     [allOrders]
   );
 
+  const clientConfirmedOrders = useMemo(
+    () => userOrders.filter((o) => o.status === 'confirmed'),
+    [userOrders]
+  );
+
   const handleAddToCart = (product: Product, quantity: number = 1) => {
     const maxStock = normalizeProductStock(product.stock);
     if (maxStock === 0) {
@@ -423,23 +466,38 @@ export default function App() {
   const handleSaveOrder = async ({
     eventDate,
     eventTime,
+    customerPhone,
+    notifyOnAccept,
+    paymentMethod,
+    fulfillmentType,
+    deliveryAddress,
     notes,
     status,
   }: {
     eventDate?: string;
     eventTime?: string;
+    customerPhone?: string;
+    notifyOnAccept?: boolean;
+    paymentMethod?: PaymentMethod;
+    fulfillmentType?: FulfillmentType;
+    deliveryAddress?: string;
     notes?: string;
     status: 'saved' | 'sent_whatsapp';
   }) => {
     if (!userProfile || cartItems.length === 0) return;
     const total = cartItems.reduce((acc, item) => acc + item.price * item.quantity, 0);
+    const effectivePhone = customerPhone?.trim() || userProfile.phone;
     try {
       const orderId = await saveOrder(
         {
           userId: userProfile.uid,
           customerName: userProfile.displayName,
           customerEmail: userProfile.email,
-          customerPhone: userProfile.phone,
+          customerPhone: effectivePhone,
+          notifyOnAccept,
+          paymentMethod,
+          fulfillmentType,
+          deliveryAddress,
           items: cartItems,
           total,
           eventDate,
@@ -456,7 +514,11 @@ export default function App() {
             userId: userProfile.uid,
             customerName: userProfile.displayName,
             customerEmail: userProfile.email,
-            customerPhone: userProfile.phone,
+            customerPhone: effectivePhone,
+            notifyOnAccept,
+            paymentMethod,
+            fulfillmentType,
+            deliveryAddress,
             items: cartItems,
             total,
             eventDate,
@@ -475,7 +537,7 @@ export default function App() {
       showToast(
         status === 'saved'
           ? 'Compra salva em "Minhas Compras"!'
-          : 'Pedido registrado! Aguardando aceitação do administrador.'
+          : 'Pedido registrado! Avisaremos assim que for aceito.'
       );
     } catch {
       showToast('Não foi possível salvar o pedido.');
@@ -526,6 +588,7 @@ export default function App() {
         onOpenAdmin={() => openAdminTab('overview')}
         onOpenAdminOrders={() => openAdminTab('orders')}
         pendingOrdersCount={isAdmin ? pendingApprovalOrders.length : 0}
+        clientConfirmedOrdersCount={!isAdmin ? clientConfirmedOrders.length : 0}
         onLogout={() => void handleLogout()}
       />
 
@@ -559,6 +622,35 @@ export default function App() {
           </button>
         </div>
       )}
+
+      {!isAdmin &&
+        userProfile &&
+        clientConfirmedOrders.length > 0 &&
+        !dismissedClientAlert &&
+        !isOrdersModalOpen && (
+          <div className="bg-emerald-50 border-b border-emerald-200 px-4 py-3 text-xs text-emerald-950 flex flex-wrap items-center justify-center gap-3">
+            <span className="inline-flex items-center gap-2 font-bold">
+              <Check size={15} className="text-emerald-600 shrink-0" />
+              Boa notícia, {userProfile.displayName.split(' ')[0]}! Você tem{' '}
+              {clientConfirmedOrders.length} pedido
+              {clientConfirmedOrders.length > 1 ? 's aceitos' : ' aceito'}!
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsOrdersModalOpen(true)}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-1.5 rounded-lg font-bold transition-colors"
+            >
+              Ver Detalhes
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissedClientAlert(true)}
+              className="text-emerald-700 hover:text-emerald-900 font-semibold underline"
+            >
+              Ocultar
+            </button>
+          </div>
+        )}
 
       {userProfile &&
         isAdminEmail(userProfile.email) &&
@@ -941,6 +1033,7 @@ export default function App() {
         items={cartItems}
         products={products}
         availabilitySlots={availabilitySlots}
+        storeLocation={storeSettings.location}
         onRemove={handleRemoveFromCart}
         onUpdateQuantity={handleUpdateQuantity}
         whatsappNumber={storeSettings.whatsappNumber}
@@ -998,6 +1091,7 @@ export default function App() {
         isOpen={isOrdersModalOpen}
         onClose={() => setIsOrdersModalOpen(false)}
         orders={userOrders}
+        storeLocation={storeSettings.location}
         onReorder={handleReorder}
         onDeleteOrder={(id) => void handleDeleteUserOrder(id)}
       />

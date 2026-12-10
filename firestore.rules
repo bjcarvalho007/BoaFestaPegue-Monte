@@ -53,12 +53,13 @@ service cloud.firestore {
 
     function isValidProduct(data) {
       return data.keys().hasAll(['id', 'name', 'description', 'price', 'category', 'image']) &&
-        data.keys().hasOnly(['id', 'name', 'description', 'price', 'category', 'image', 'stock', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'description', 'price', 'category', 'image', 'stock', 'pickupOnly', 'updatedAt']) &&
         data.id is string && data.id.size() <= 128 &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
         data.description is string && data.description.size() <= 1000 &&
         data.price is number && data.price >= 0 &&
         (!('stock' in data) || (data.stock is number && data.stock >= 0 && data.stock <= 1000)) &&
+        (!('pickupOnly' in data) || data.pickupOnly is bool) &&
         data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
         data.image is string && data.image.size() <= 400000 &&
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
@@ -88,11 +89,19 @@ service cloud.firestore {
 
     function isValidOrder(data) {
       return data.keys().hasAll(['userId', 'customerName', 'customerEmail', 'items', 'total', 'status', 'createdAt']) &&
-        data.keys().hasOnly(['userId', 'customerName', 'customerEmail', 'customerPhone', 'items', 'total', 'eventDate', 'eventTime', 'notes', 'status', 'createdAt']) &&
+        data.keys().hasOnly([
+          'userId', 'customerName', 'customerEmail', 'customerPhone', 'notifyOnAccept',
+          'paymentMethod', 'fulfillmentType', 'deliveryAddress',
+          'items', 'total', 'eventDate', 'eventTime', 'notes', 'status', 'createdAt'
+        ]) &&
         data.userId is string && data.userId.size() <= 128 &&
         data.customerName is string && data.customerName.size() <= 120 &&
         data.customerEmail is string && data.customerEmail.size() <= 200 &&
         (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 30)) &&
+        (!('notifyOnAccept' in data) || data.notifyOnAccept is bool) &&
+        (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod in ['pix', 'credit_card', 'debit_card', 'cash', 'transfer'])) &&
+        (!('fulfillmentType' in data) || (data.fulfillmentType is string && data.fulfillmentType in ['pickup', 'delivery'])) &&
+        (!('deliveryAddress' in data) || (data.deliveryAddress is string && data.deliveryAddress.size() <= 240)) &&
         data.items is list && data.items.size() >= 1 && data.items.size() <= 50 &&
         data.total is number && data.total >= 0 &&
         (!('eventDate' in data) || (data.eventDate is string && data.eventDate.size() <= 40)) &&
@@ -184,7 +193,10 @@ service cloud.firestore {
           incoming().status in ['saved', 'sent_whatsapp'] &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'eventDate', 'eventTime', 'notes'])
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'customerPhone', 'notifyOnAccept', 'paymentMethod',
+            'fulfillmentType', 'deliveryAddress', 'eventDate', 'eventTime', 'notes'
+          ])
         )
       );
       allow delete: if isValidId(orderId) && isSignedIn() && (isAdmin() || (resource != null && existing().userId == request.auth.uid));

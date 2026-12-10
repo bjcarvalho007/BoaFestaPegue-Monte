@@ -11,6 +11,7 @@ export interface Product {
   category: string;
   image: string;
   stock?: number;
+  pickupOnly?: boolean;
   updatedAt?: string;
 }
 
@@ -63,12 +64,20 @@ export interface StoreSettings {
 
 export type OrderStatus = 'saved' | 'sent_whatsapp' | 'confirmed' | 'completed' | 'rejected';
 
+export type PaymentMethod = 'pix' | 'credit_card' | 'debit_card' | 'cash' | 'transfer';
+
+export type FulfillmentType = 'pickup' | 'delivery';
+
 export interface SavedOrder {
   id: string;
   userId: string;
   customerName: string;
   customerEmail: string;
   customerPhone?: string;
+  notifyOnAccept?: boolean;
+  paymentMethod?: PaymentMethod;
+  fulfillmentType?: FulfillmentType;
+  deliveryAddress?: string;
   items: CartItem[];
   total: number;
   eventDate?: string;
