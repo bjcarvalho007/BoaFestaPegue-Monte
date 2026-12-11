@@ -813,7 +813,13 @@ export function getOccupiedRangesForProductOnDate(
 
   for (const slot of slots) {
     if (excludeSlotId && slot.id === excludeSlotId) continue;
-    if (slot.status !== 'sent_whatsapp' && slot.status !== 'confirmed') continue;
+    if (
+      slot.status !== 'sent_whatsapp' &&
+      slot.status !== 'confirmed' &&
+      slot.status !== 'cancel_requested'
+    ) {
+      continue;
+    }
     if ((slot.eventDate || '').trim() !== cleanDate) continue;
 
     let qty = 0;
@@ -879,7 +885,13 @@ export function getReservedQuantityForSlot(
 
   for (const slot of slots) {
     if (excludeSlotId && slot.id === excludeSlotId) continue;
-    if (slot.status !== 'sent_whatsapp' && slot.status !== 'confirmed') continue;
+    if (
+      slot.status !== 'sent_whatsapp' &&
+      slot.status !== 'confirmed' &&
+      slot.status !== 'cancel_requested'
+    ) {
+      continue;
+    }
     if ((slot.eventDate || '').trim() !== cleanDate) continue;
 
     let slotQty = 0;
@@ -930,7 +942,7 @@ export function subscribeToAvailability(
 ): Unsubscribe {
   const q = query(
     collection(db, 'availability'),
-    where('status', 'in', ['sent_whatsapp', 'confirmed']),
+    where('status', 'in', ['sent_whatsapp', 'confirmed', 'cancel_requested']),
     limit(200)
   );
   return onSnapshot(
@@ -1103,12 +1115,52 @@ export async function testFirestoreAdminAccess(): Promise<{ ok: boolean; errors:
   return { ok: errors.length === 0, errors };
 }
 
+export async function requestOrderCancellation(
+  order: SavedOrder,
+  reason: string
+): Promise<void> {
+  const cleanReason = reason.trim().slice(0, 500);
+  if (cleanReason.length < 3) {
+    throw new Error('Informe o motivo do cancelamento.');
+  }
+  const cancellationRequestedAt = new Date().toISOString();
+
+  if (order.id.startsWith('local-')) {
+    const existing = readLocalOrders(order.userId).map((o) =>
+      o.id === order.id
+        ? {
+            ...o,
+            status: 'cancel_requested' as OrderStatus,
+            cancellationReason: cleanReason,
+            cancellationRequestedAt,
+          }
+        : o
+    );
+    writeLocalOrders(order.userId, existing);
+    return;
+  }
+
+  await updateDoc(doc(db, 'orders', order.id), {
+    status: 'cancel_requested',
+    cancellationReason: cleanReason,
+    cancellationRequestedAt,
+  });
+
+  if (order.eventDate) {
+    await updateDoc(doc(db, 'availability', order.id), {
+      status: 'cancel_requested',
+    }).catch(() => {
+      // Ignore if availability doc does not exist
+    });
+  }
+}
+
 export async function updateOrderStatus(order: SavedOrder, status: OrderStatus): Promise<void> {
   await updateDoc(doc(db, 'orders', order.id), { status });
 
   if (order.eventDate) {
     const slotRef = doc(db, 'availability', order.id);
-    if (status === 'sent_whatsapp' || status === 'confirmed') {
+    if (status === 'sent_whatsapp' || status === 'confirmed' || status === 'cancel_requested') {
       await setDoc(slotRef, {
         userId: order.userId,
         eventDate: order.eventDate,

@@ -48,10 +48,10 @@ import {
   normalizeProductStock,
   saveOrder,
   deleteOrder,
+  requestOrderCancellation,
   loadUserCart,
   saveUserCart,
   isAdminEmail,
-  fetchDriveFolderPhotos,
 } from './services/firebaseService';
 import {
   ArrowRight,
@@ -65,6 +65,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Bell,
+  Tag,
+  ShoppingCart,
 } from 'lucide-react';
 
 function playAdminOrderChime() {
@@ -119,9 +121,12 @@ export default function App() {
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>('products');
   const [adminEditingProduct, setAdminEditingProduct] = useState<Product | null>(null);
-  const [previewImage, setPreviewImage] = useState<{ src: string; alt: string } | null>(null);
+  const [previewModal, setPreviewModal] = useState<{
+    src: string;
+    alt: string;
+    product?: Product | null;
+  } | null>(null);
   const [appToast, setAppToast] = useState<string | null>(null);
-  const [driveFolderPhotos, setDriveFolderPhotos] = useState<string[]>([]);
   const [heroSlideIndex, setHeroSlideIndex] = useState(0);
   const [isHeroPaused, setIsHeroPaused] = useState(false);
   const [dismissedClientAlert, setDismissedClientAlert] = useState(false);
@@ -232,6 +237,7 @@ export default function App() {
         const nextMap = new Map<string, OrderStatus>();
         let newlyAccepted = false;
         let newlyRejected = false;
+        let newlyCancelled = false;
 
         for (const order of orders) {
           nextMap.set(order.id, order.status);
@@ -239,6 +245,7 @@ export default function App() {
           if (seenClientOrderStatusesRef.current !== null && prevStatus && prevStatus !== order.status) {
             if (order.status === 'confirmed') newlyAccepted = true;
             if (order.status === 'rejected') newlyRejected = true;
+            if (order.status === 'cancelled') newlyCancelled = true;
           }
         }
 
@@ -246,6 +253,9 @@ export default function App() {
           setDismissedClientAlert(false);
           playAdminOrderChime();
           showToast('Boa notícia! Seu pedido foi ACEITO!');
+        } else if (newlyCancelled) {
+          playAdminOrderChime();
+          showToast('Cancelamento aprovado: pedido cancelado.');
         } else if (newlyRejected) {
           showToast('Atualização: um pedido ficou indisponível neste horário.');
         }
@@ -287,22 +297,32 @@ export default function App() {
     const unsubAllOrders = subscribeToAllOrders(
       (orders) => {
         clearPermissionChannel('allOrders');
-        const pendingIds = new Set(
-          orders.filter((o) => o.status === 'sent_whatsapp').map((o) => o.id)
+        const pendingKeys = new Set(
+          orders
+            .filter((o) => o.status === 'sent_whatsapp' || o.status === 'cancel_requested')
+            .map((o) => `${o.id}:${o.status}`)
         );
         if (seenPendingOrderIdsRef.current !== null) {
           let hasNewOrder = false;
-          pendingIds.forEach((id) => {
-            if (!seenPendingOrderIdsRef.current?.has(id)) {
-              hasNewOrder = true;
+          let hasNewCancelRequest = false;
+          pendingKeys.forEach((key) => {
+            if (!seenPendingOrderIdsRef.current?.has(key)) {
+              if (key.endsWith(':cancel_requested')) {
+                hasNewCancelRequest = true;
+              } else {
+                hasNewOrder = true;
+              }
             }
           });
-          if (hasNewOrder) {
+          if (hasNewCancelRequest) {
+            playAdminOrderChime();
+            showToast('Solicitação de cancelamento recebida! Verifique no Painel Admin.');
+          } else if (hasNewOrder) {
             playAdminOrderChime();
             showToast('Novo pedido recebido! Verifique e aceite no Painel Admin.');
           }
         }
-        seenPendingOrderIdsRef.current = pendingIds;
+        seenPendingOrderIdsRef.current = pendingKeys;
         setAllOrders(orders);
       },
       (detail) => reportPermissionDenied('allOrders', detail)
@@ -345,57 +365,38 @@ export default function App() {
       ? storeSettings.howItWorksSteps
       : DEFAULT_STORE_SETTINGS.howItWorksSteps || [];
 
-  const heroSlides = useMemo(() => {
-    const saved = (
-      storeSettings.heroImages && storeSettings.heroImages.length > 0
-        ? storeSettings.heroImages
-        : [storeSettings.heroImage]
-    ).filter(Boolean);
-
-    if (driveFolderPhotos.length > 0) {
-      const merged = [...driveFolderPhotos];
-      for (const item of saved) {
-        if (!item.includes('drive.google.com/') && !merged.includes(item)) {
-          merged.push(item);
-        }
-      }
-      return merged.slice(0, 30);
-    }
-
-    return saved.length > 0 ? saved : [DEFAULT_STORE_SETTINGS.heroImage];
-  }, [storeSettings.heroImages, storeSettings.heroImage, driveFolderPhotos]);
+  const heroProducts = useMemo(() => {
+    const withImage = products.filter((p) => Boolean(p.image && p.image.trim()));
+    return withImage.length > 0 ? withImage : PRODUCTS;
+  }, [products]);
 
   useEffect(() => {
-    const folderUrl = storeSettings.heroDriveFolderUrl?.trim();
-    if (!folderUrl) {
-      setDriveFolderPhotos([]);
-      return;
-    }
-    let cancelled = false;
-    void fetchDriveFolderPhotos(folderUrl).then((res) => {
-      if (!cancelled && res.ok && res.images.length > 0) {
-        setDriveFolderPhotos(res.images);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [storeSettings.heroDriveFolderUrl]);
+    setHeroSlideIndex((prev) => (prev >= heroProducts.length ? 0 : prev));
+  }, [heroProducts.length]);
 
   useEffect(() => {
-    setHeroSlideIndex((prev) => (prev >= heroSlides.length ? 0 : prev));
-  }, [heroSlides.length]);
-
-  useEffect(() => {
-    if (heroSlides.length <= 1 || isHeroPaused) return;
+    if (heroProducts.length <= 1 || isHeroPaused) return;
     const timer = setInterval(() => {
-      setHeroSlideIndex((prev) => (prev + 1) % heroSlides.length);
+      setHeroSlideIndex((prev) => (prev + 1) % heroProducts.length);
     }, 4500);
     return () => clearInterval(timer);
-  }, [heroSlides.length, isHeroPaused]);
+  }, [heroProducts.length, isHeroPaused]);
 
-  const safeHeroIndex = heroSlideIndex % Math.max(1, heroSlides.length);
-  const activeHeroImage = heroSlides[safeHeroIndex] || storeSettings.heroImage;
+  const safeHeroIndex = heroSlideIndex % Math.max(1, heroProducts.length);
+  const activeHeroProduct = heroProducts[safeHeroIndex] || PRODUCTS[0];
+  const activeHeroImage = activeHeroProduct.image;
+  const activeHeroHasPromo =
+    typeof activeHeroProduct.originalPrice === 'number' &&
+    activeHeroProduct.originalPrice > activeHeroProduct.price &&
+    activeHeroProduct.price >= 0;
+  const activeHeroDiscountPercent =
+    activeHeroHasPromo && activeHeroProduct.originalPrice! > 0
+      ? Math.round(
+          ((activeHeroProduct.originalPrice! - activeHeroProduct.price) /
+            activeHeroProduct.originalPrice!) *
+            100
+        )
+      : 0;
 
   const filteredProducts = useMemo(() => {
     return products.filter((product) => {
@@ -411,6 +412,13 @@ export default function App() {
     () => allOrders.filter((o) => o.status === 'sent_whatsapp'),
     [allOrders]
   );
+
+  const pendingCancelOrders = useMemo(
+    () => allOrders.filter((o) => o.status === 'cancel_requested'),
+    [allOrders]
+  );
+
+  const adminActionCount = pendingApprovalOrders.length + pendingCancelOrders.length;
 
   const clientConfirmedOrders = useMemo(
     () => userOrders.filter((o) => o.status === 'confirmed'),
@@ -561,6 +569,34 @@ export default function App() {
     }
   };
 
+  const handleRequestCancellation = async (order: SavedOrder, reason: string) => {
+    try {
+      await requestOrderCancellation(order, reason);
+      if (order.id.startsWith('local-')) {
+        setUserOrders((prev) =>
+          prev.map((o) =>
+            o.id === order.id
+              ? {
+                  ...o,
+                  status: 'cancel_requested',
+                  cancellationReason: reason.trim(),
+                  cancellationRequestedAt: new Date().toISOString(),
+                }
+              : o
+          )
+        );
+      }
+      showToast('Solicitação de cancelamento enviada ao administrador.');
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível enviar a solicitação de cancelamento.'
+      );
+      throw err;
+    }
+  };
+
   const handleLogout = async () => {
     await logoutUser();
     showToast('Você saiu da sua conta.');
@@ -591,7 +627,7 @@ export default function App() {
         onOpenOrders={() => setIsOrdersModalOpen(true)}
         onOpenAdmin={() => openAdminTab('overview')}
         onOpenAdminOrders={() => openAdminTab('orders')}
-        pendingOrdersCount={isAdmin ? pendingApprovalOrders.length : 0}
+        pendingOrdersCount={isAdmin ? adminActionCount : 0}
         clientConfirmedOrdersCount={!isAdmin ? clientConfirmedOrders.length : 0}
         onLogout={() => void handleLogout()}
       />
@@ -610,19 +646,30 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {isAdmin && pendingApprovalOrders.length > 0 && !isAdminModalOpen && (
+      {isAdmin && adminActionCount > 0 && !isAdminModalOpen && (
         <div className="bg-pink-50 border-b border-pink-200 px-4 py-3 text-xs text-pink-950 flex flex-wrap items-center justify-center gap-3">
           <span className="inline-flex items-center gap-2 font-bold">
             <Bell size={15} className="text-pink-600 animate-bounce shrink-0" />
-            Você tem {pendingApprovalOrders.length} pedido
-            {pendingApprovalOrders.length > 1 ? 's' : ''} aguardando verificação e aceitação!
+            {pendingApprovalOrders.length > 0 && (
+              <>
+                {pendingApprovalOrders.length} pedido
+                {pendingApprovalOrders.length > 1 ? 's aguardando' : ' aguardando'} aceitação
+              </>
+            )}
+            {pendingApprovalOrders.length > 0 && pendingCancelOrders.length > 0 && ' · '}
+            {pendingCancelOrders.length > 0 && (
+              <>
+                {pendingCancelOrders.length} solicitação
+                {pendingCancelOrders.length > 1 ? 'ões' : ''} de cancelamento
+              </>
+            )}
           </span>
           <button
             type="button"
             onClick={() => openAdminTab('orders')}
             className="bg-pink-500 hover:bg-pink-600 text-white px-3.5 py-1.5 rounded-lg font-bold transition-colors"
           >
-            Verificar e Aceitar
+            Verificar Agora
           </button>
         </div>
       )}
@@ -743,86 +790,127 @@ export default function App() {
               transition={{ duration: 1.2, ease: 'easeOut' }}
               onMouseEnter={() => setIsHeroPaused(true)}
               onMouseLeave={() => setIsHeroPaused(false)}
-              className="relative aspect-[4/3] sm:aspect-square lg:aspect-auto h-full min-h-[250px] sm:min-h-[400px] md:min-h-[450px] px-6 sm:px-0 group/hero"
+              className="relative aspect-[4/3] sm:aspect-square lg:aspect-auto h-full min-h-[280px] sm:min-h-[420px] md:min-h-[480px] px-6 sm:px-0 group/hero"
             >
               <div className="absolute inset-6 sm:inset-0 bg-pink-100/50 rounded-[2rem] md:rounded-[4rem] rotate-3 -z-10" />
               <div
                 onClick={() =>
-                  setPreviewImage({
+                  setPreviewModal({
                     src: activeHeroImage,
-                    alt: `Decoração ${storeSettings.storeName}`,
+                    alt: activeHeroProduct.name,
+                    product: activeHeroProduct,
                   })
                 }
-                className="relative w-full h-full overflow-hidden rounded-[2rem] md:rounded-[4rem] shadow-3xl bg-gray-100 cursor-pointer"
+                className="relative w-full h-full overflow-hidden rounded-[2rem] md:rounded-[4rem] shadow-3xl bg-gray-100 cursor-pointer flex flex-col"
               >
-                <AnimatePresence mode="wait">
-                  <motion.img
-                    key={`${safeHeroIndex}-${activeHeroImage}`}
-                    src={getImageUrl(activeHeroImage)}
-                    alt={`Decoração ${storeSettings.storeName}`}
-                    initial={{ opacity: 0.25, scale: 1.03 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0.25 }}
-                    transition={{ duration: 0.65, ease: 'easeOut' }}
-                    className="w-full h-full object-cover grayscale-[10%] group-hover/hero:grayscale-0 transition-all duration-700"
-                    referrerPolicy="no-referrer"
-                    onError={(e) => {
-                      const target = e.target as HTMLImageElement;
-                      const attempt = Number(target.dataset.driveAttempt || '0') + 1;
-                      const alt = getGoogleDriveFallbackUrl(activeHeroImage, attempt);
-                      if (alt) {
-                        target.dataset.driveAttempt = String(attempt);
-                        target.src = alt;
-                      }
-                    }}
-                  />
-                </AnimatePresence>
-
-                {heroSlides.length > 1 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setHeroSlideIndex((prev) => (prev - 1 + heroSlides.length) % heroSlides.length);
-                      }}
-                      aria-label="Foto anterior"
-                      className="absolute left-3 sm:left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/85 hover:bg-white text-gray-900 shadow-lg flex items-center justify-center opacity-0 group-hover/hero:opacity-100 transition-opacity"
-                    >
-                      <ChevronLeft size={18} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setHeroSlideIndex((prev) => (prev + 1) % heroSlides.length);
-                      }}
-                      aria-label="Próxima foto"
-                      className="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/85 hover:bg-white text-gray-900 shadow-lg flex items-center justify-center opacity-0 group-hover/hero:opacity-100 transition-opacity"
-                    >
-                      <ChevronRight size={18} />
-                    </button>
-
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className="absolute bottom-4 right-5 sm:bottom-6 sm:right-8 flex items-center gap-1.5 bg-black/35 backdrop-blur-md px-3 py-1.5 rounded-full"
-                    >
-                      {heroSlides.map((_, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => setHeroSlideIndex(idx)}
-                          aria-label={`Ver foto ${idx + 1}`}
-                          className={`h-1.5 rounded-full transition-all ${
-                            idx === safeHeroIndex
-                              ? 'w-5 bg-pink-400'
-                              : 'w-1.5 bg-white/70 hover:bg-white'
-                          }`}
-                        />
-                      ))}
+                {activeHeroHasPromo && (
+                  <div className="shrink-0 z-20 bg-gradient-to-r from-pink-600 to-rose-500 text-white px-5 sm:px-7 py-3 flex flex-wrap items-center justify-between gap-2 shadow-md">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="inline-flex items-center gap-1 bg-white text-pink-600 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider shrink-0">
+                        <Tag size={11} />
+                        Promoção{activeHeroDiscountPercent >= 1 ? ` -${activeHeroDiscountPercent}%` : ''}
+                      </span>
+                      <span className="font-bold text-xs sm:text-sm truncate">
+                        {activeHeroProduct.name}
+                      </span>
                     </div>
-                  </>
+                    <div className="flex items-baseline gap-2 text-xs sm:text-sm tabular-nums shrink-0">
+                      <span className="line-through text-pink-100 text-[11px]">
+                        R${' '}
+                        {activeHeroProduct.originalPrice!.toLocaleString('pt-BR', {
+                          minimumFractionDigits: 2,
+                        })}
+                      </span>
+                      <span className="font-black text-white">
+                        R${' '}
+                        {activeHeroProduct.price.toLocaleString('pt-BR', {
+                          minimumFractionDigits: 2,
+                        })}
+                      </span>
+                    </div>
+                  </div>
                 )}
+
+                <div className="relative flex-1 min-h-0 overflow-hidden bg-gray-100">
+                  <AnimatePresence mode="wait">
+                    <motion.img
+                      key={`${safeHeroIndex}-${activeHeroProduct.id}-${activeHeroImage}`}
+                      src={getImageUrl(activeHeroImage)}
+                      alt={activeHeroProduct.name}
+                      initial={{ opacity: 0.25, scale: 1.03 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0.25 }}
+                      transition={{ duration: 0.65, ease: 'easeOut' }}
+                      className="w-full h-full object-cover grayscale-[5%] group-hover/hero:grayscale-0 transition-all duration-700"
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const target = e.target as HTMLImageElement;
+                        const attempt = Number(target.dataset.driveAttempt || '0') + 1;
+                        const alt = getGoogleDriveFallbackUrl(activeHeroImage, attempt);
+                        if (alt) {
+                          target.dataset.driveAttempt = String(attempt);
+                          target.src = alt;
+                        }
+                      }}
+                    />
+                  </AnimatePresence>
+
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/65 via-black/25 to-transparent" />
+
+                  <div className="absolute bottom-4 left-4 sm:bottom-6 sm:left-7 z-10 max-w-[65%] sm:max-w-[70%] bg-black/55 backdrop-blur-md text-white px-3.5 py-2 rounded-2xl border border-white/15 flex items-center gap-2.5">
+                    <div className="w-7 h-7 rounded-full bg-pink-500 text-white flex items-center justify-center shrink-0">
+                      <ShoppingCart size={13} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[11px] sm:text-xs font-bold truncate">
+                        {activeHeroProduct.name}
+                      </p>
+                      <p className="text-[10px] text-pink-200 font-semibold tabular-nums">
+                        R${' '}
+                        {activeHeroProduct.price.toLocaleString('pt-BR', {
+                          minimumFractionDigits: 2,
+                        })}{' '}
+                        · Clique para adicionar
+                      </p>
+                    </div>
+                  </div>
+
+                  {heroProducts.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setHeroSlideIndex(
+                            (prev) => (prev - 1 + heroProducts.length) % heroProducts.length
+                          );
+                        }}
+                        aria-label="Kit anterior"
+                        className="absolute left-3 sm:left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/85 hover:bg-white text-gray-900 shadow-lg flex items-center justify-center opacity-0 group-hover/hero:opacity-100 transition-opacity"
+                      >
+                        <ChevronLeft size={18} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setHeroSlideIndex((prev) => (prev + 1) % heroProducts.length);
+                        }}
+                        aria-label="Próximo kit"
+                        className="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/85 hover:bg-white text-gray-900 shadow-lg flex items-center justify-center opacity-0 group-hover/hero:opacity-100 transition-opacity"
+                      >
+                        <ChevronRight size={18} />
+                      </button>
+
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute bottom-4 right-4 sm:bottom-6 sm:right-7 flex items-center gap-1.5 bg-black/45 backdrop-blur-md px-3 py-1.5 rounded-full text-[10px] font-bold text-white tabular-nums"
+                      >
+                        {safeHeroIndex + 1} / {heroProducts.length}
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
               <div className="absolute -bottom-6 -left-6 bg-white p-6 rounded-3xl shadow-xl hidden xl:block">
                 <div className="flex items-center gap-4">
@@ -886,7 +974,7 @@ export default function App() {
                   key={product.id}
                   product={product}
                   onAddToCart={handleAddToCart}
-                  onImageClick={(src, alt) => setPreviewImage({ src, alt })}
+                  onImageClick={(src, alt) => setPreviewModal({ src, alt, product })}
                   isAdmin={isAdmin}
                   onEditClick={(prod) => {
                     setAdminInitialTab('products');
@@ -1058,10 +1146,12 @@ export default function App() {
       />
 
       <ImageModal
-        isOpen={!!previewImage}
-        onClose={() => setPreviewImage(null)}
-        imageSrc={getImageUrl(previewImage?.src)}
-        imageAlt={previewImage?.alt || ''}
+        isOpen={!!previewModal}
+        onClose={() => setPreviewModal(null)}
+        imageSrc={getImageUrl(previewModal?.src)}
+        imageAlt={previewModal?.alt || ''}
+        product={previewModal?.product}
+        onAddToCart={handleAddToCart}
       />
 
       <AuthModal
@@ -1098,6 +1188,7 @@ export default function App() {
         storeLocation={storeSettings.location}
         onReorder={handleReorder}
         onDeleteOrder={(id) => void handleDeleteUserOrder(id)}
+        onRequestCancellation={handleRequestCancellation}
       />
 
       {isAdmin && (

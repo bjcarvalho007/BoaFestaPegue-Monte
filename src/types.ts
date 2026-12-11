@@ -64,7 +64,14 @@ export interface StoreSettings {
   categories: string[];
 }
 
-export type OrderStatus = 'saved' | 'sent_whatsapp' | 'confirmed' | 'completed' | 'rejected';
+export type OrderStatus =
+  | 'saved'
+  | 'sent_whatsapp'
+  | 'confirmed'
+  | 'completed'
+  | 'rejected'
+  | 'cancel_requested'
+  | 'cancelled';
 
 export type PaymentMethod = 'pix' | 'credit_card' | 'debit_card' | 'cash' | 'transfer';
 
@@ -86,6 +93,8 @@ export interface SavedOrder {
   eventTime?: string;
   eventEndTime?: string;
   notes?: string;
+  cancellationReason?: string;
+  cancellationRequestedAt?: string;
   status: OrderStatus;
   createdAt: string;
 }

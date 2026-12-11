@@ -88,7 +88,9 @@
         "eventTime": { "type": "string", "maxLength": 20 },
         "eventEndTime": { "type": "string", "maxLength": 20 },
         "notes": { "type": "string", "maxLength": 500 },
-        "status": { "type": "string", "enum": ["saved", "sent_whatsapp", "confirmed", "completed", "rejected"] },
+        "cancellationReason": { "type": "string", "maxLength": 500 },
+        "cancellationRequestedAt": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["saved", "sent_whatsapp", "confirmed", "completed", "rejected", "cancel_requested", "cancelled"] },
         "createdAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["userId", "customerName", "customerEmail", "items", "total", "status", "createdAt"]
@@ -103,7 +105,7 @@
         "eventTime": { "type": "string", "maxLength": 20 },
         "eventEndTime": { "type": "string", "maxLength": 20 },
         "items": { "type": "array" },
-        "status": { "type": "string", "enum": ["saved", "sent_whatsapp", "confirmed", "completed", "rejected"] },
+        "status": { "type": "string", "enum": ["saved", "sent_whatsapp", "confirmed", "completed", "rejected", "cancel_requested", "cancelled"] },
         "createdAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["userId", "eventDate", "items", "status", "createdAt"]

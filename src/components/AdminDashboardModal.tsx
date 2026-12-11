@@ -27,9 +27,6 @@ import {
   Search,
   ArrowLeft,
   ExternalLink,
-  FolderOpen,
-  ChevronLeft,
-  ChevronRight,
   Bell,
   CheckCircle2,
   XCircle,
@@ -40,6 +37,7 @@ import {
   Phone,
   Store,
   Truck,
+  Ban,
 } from 'lucide-react';
 import {
   Product,
@@ -65,7 +63,6 @@ import {
   uploadKitImage,
   isAdminEmail,
   testFirestoreAdminAccess,
-  fetchDriveFolderPhotos,
   normalizeProductStock,
   getReservedQuantityForSlot,
   formatEventTimeRange,
@@ -76,8 +73,6 @@ import { PRODUCTS } from '../data/mockData';
 import {
   getImageUrl,
   getGoogleDriveFallbackUrl,
-  isGoogleDriveFolderUrl,
-  normalizeImageForStorage,
 } from '../utils/image';
 import { sanitizePhoneDigits } from '../utils/security';
 
@@ -118,6 +113,8 @@ const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   confirmed: 'Aceito / Confirmado',
   completed: 'Concluído',
   rejected: 'Recusado / Indisponível',
+  cancel_requested: 'Cancelamento Solicitado',
+  cancelled: 'Pedido Cancelado',
 };
 
 const TAB_TITLES: Record<AdminTab, string> = {
@@ -159,14 +156,8 @@ export default function AdminDashboardModal({
   const [settingsForm, setSettingsForm] = useState<StoreSettings>({
     ...DEFAULT_STORE_SETTINGS,
     ...storeSettings,
-    heroImages:
-      storeSettings.heroImages && storeSettings.heroImages.length > 0
-        ? storeSettings.heroImages
-        : [storeSettings.heroImage || DEFAULT_STORE_SETTINGS.heroImage],
   });
   const [categoriesText, setCategoriesText] = useState(storeSettings.categories.join(', '));
-  const [newHeroPhotoUrl, setNewHeroPhotoUrl] = useState('');
-  const [isLoadingDriveFolder, setIsLoadingDriveFolder] = useState(false);
 
   const [editingReview, setEditingReview] = useState<Review | null>(null);
   const [isCreatingReview, setIsCreatingReview] = useState(false);
@@ -178,14 +169,9 @@ export default function AdminDashboardModal({
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    const resolvedHeroImages =
-      storeSettings.heroImages && storeSettings.heroImages.length > 0
-        ? storeSettings.heroImages
-        : [storeSettings.heroImage || DEFAULT_STORE_SETTINGS.heroImage];
     setSettingsForm({
       ...DEFAULT_STORE_SETTINGS,
       ...storeSettings,
-      heroImages: resolvedHeroImages,
       howItWorksSteps:
         storeSettings.howItWorksSteps && storeSettings.howItWorksSteps.length > 0
           ? storeSettings.howItWorksSteps
@@ -272,136 +258,7 @@ export default function AdminDashboardModal({
     }
   };
 
-  const heroSlidesForm = useMemo(() => {
-    const list = (settingsForm.heroImages || []).filter(Boolean);
-    if (list.length > 0) return list;
-    if (settingsForm.heroImage && !isGoogleDriveFolderUrl(settingsForm.heroImage)) {
-      return [settingsForm.heroImage];
-    }
-    return [];
-  }, [settingsForm.heroImages, settingsForm.heroImage]);
 
-  const handleFetchHeroDriveFolder = async (folderInput?: string) => {
-    const targetUrl = (folderInput ?? settingsForm.heroDriveFolderUrl ?? '').trim();
-    if (!targetUrl) {
-      showToast('error', 'Cole o link da pasta do Google Drive primeiro.');
-      return;
-    }
-    setIsLoadingDriveFolder(true);
-    try {
-      const result = await fetchDriveFolderPhotos(targetUrl);
-      if (!result.ok || result.images.length === 0) {
-        showToast('error', result.error || 'Nenhuma foto encontrada nesta pasta.');
-        return;
-      }
-      setSettingsForm((prev) => {
-        const manualNonDrive = (prev.heroImages || []).filter(
-          (img) => img && !img.includes('drive.google.com/') && img !== DEFAULT_STORE_SETTINGS.heroImage
-        );
-        const combined = Array.from(new Set([...result.images, ...manualNonDrive])).slice(0, 30);
-        return {
-          ...prev,
-          heroDriveFolderUrl: targetUrl,
-          heroImages: combined,
-          heroImage: combined[0] || prev.heroImage,
-        };
-      });
-      showToast(
-        'success',
-        `${result.images.length} foto(s) carregadas da pasta do Drive! Clique em Publicar Alterações.`
-      );
-    } finally {
-      setIsLoadingDriveFolder(false);
-    }
-  };
-
-  const handleAddHeroUrlOrFolder = async () => {
-    const trimmed = newHeroPhotoUrl.trim();
-    if (!trimmed) return;
-    if (isGoogleDriveFolderUrl(trimmed)) {
-      setSettingsForm((prev) => ({ ...prev, heroDriveFolderUrl: trimmed }));
-      setNewHeroPhotoUrl('');
-      await handleFetchHeroDriveFolder(trimmed);
-      return;
-    }
-    const normalized = normalizeImageForStorage(trimmed);
-    setSettingsForm((prev) => {
-      const current = (prev.heroImages && prev.heroImages.length > 0
-        ? prev.heroImages
-        : prev.heroImage && !isGoogleDriveFolderUrl(prev.heroImage)
-          ? [prev.heroImage]
-          : []
-      ).filter(Boolean);
-      if (current.includes(normalized)) return prev;
-      const next = [...current, normalized].slice(0, 30);
-      return {
-        ...prev,
-        heroImages: next,
-        heroImage: next[0] || prev.heroImage,
-      };
-    });
-    setNewHeroPhotoUrl('');
-    showToast('success', 'Foto adicionada à capa! Clique em Publicar Alterações.');
-  };
-
-  const handleHeroImagesUpload = async (files: FileList) => {
-    if (!files || files.length === 0) return;
-    setIsUploadingImage(true);
-    try {
-      const uploadedUrls: string[] = [];
-      for (const file of Array.from(files).slice(0, 12)) {
-        const url = await uploadKitImage(file, 'hero');
-        uploadedUrls.push(url);
-      }
-      setSettingsForm((prev) => {
-        const current = (prev.heroImages && prev.heroImages.length > 0
-          ? prev.heroImages
-          : prev.heroImage && !isGoogleDriveFolderUrl(prev.heroImage)
-            ? [prev.heroImage]
-            : []
-        ).filter(Boolean);
-        const next = Array.from(new Set([...current, ...uploadedUrls])).slice(0, 30);
-        return {
-          ...prev,
-          heroImages: next,
-          heroImage: next[0] || prev.heroImage,
-        };
-      });
-      showToast(
-        'success',
-        `${uploadedUrls.length} foto(s) comprimidas e adicionadas! Clique em Publicar Alterações.`
-      );
-    } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'Erro ao processar a imagem.');
-    } finally {
-      setIsUploadingImage(false);
-    }
-  };
-
-  const handleMoveHeroSlide = (index: number, direction: -1 | 1) => {
-    setSettingsForm((prev) => {
-      const list = [...(prev.heroImages || [])];
-      const target = index + direction;
-      if (target < 0 || target >= list.length) return prev;
-      [list[index], list[target]] = [list[target], list[index]];
-      return {
-        ...prev,
-        heroImages: list,
-        heroImage: list[0] || prev.heroImage,
-      };
-    });
-  };
-
-  const handleRemoveHeroSlide = (index: number) => {
-    setSettingsForm((prev) => {
-      const list = (prev.heroImages || []).filter((_, i) => i !== index);
-      return {
-        ...prev,
-        heroImages: list,
-        heroImage: list[0] || DEFAULT_STORE_SETTINGS.heroImage,
-      };
-    });
-  };
 
   const handleSaveProduct = async (e: FormEvent) => {
     e.preventDefault();
@@ -459,26 +316,8 @@ export default function AdminDashboardModal({
         ? parsedCategories
         : ['Todos', ...parsedCategories];
 
-      let nextForm = { ...settingsForm };
-      if (isGoogleDriveFolderUrl(nextForm.heroImage)) {
-        nextForm.heroDriveFolderUrl = nextForm.heroImage.trim();
-        nextForm.heroImage = heroSlidesForm[0] || DEFAULT_STORE_SETTINGS.heroImage;
-      }
-
-      if (nextForm.heroDriveFolderUrl && heroSlidesForm.length <= 1) {
-        const res = await fetchDriveFolderPhotos(nextForm.heroDriveFolderUrl);
-        if (res.ok && res.images.length > 0) {
-          nextForm = {
-            ...nextForm,
-            heroImages: res.images,
-            heroImage: res.images[0],
-          };
-          setSettingsForm(nextForm);
-        }
-      }
-
       await saveStoreSettings({
-        ...nextForm,
+        ...settingsForm,
         categories: finalCategories,
       });
       showToast('success', 'Todas as alterações do site foram publicadas!');
@@ -495,9 +334,11 @@ export default function AdminDashboardModal({
       const feedback =
         status === 'confirmed'
           ? 'Pedido aceito e horário reservado!'
-          : status === 'rejected'
-            ? 'Pedido recusado e horário liberado.'
-            : 'Status do pedido atualizado.';
+          : status === 'cancelled'
+            ? 'Cancelamento aprovado! Pedido cancelado e horário liberado.'
+            : status === 'rejected'
+              ? 'Pedido recusado e horário liberado.'
+              : 'Status do pedido atualizado.';
       showToast('success', feedback);
     } catch {
       showToast('error', 'Erro ao atualizar pedido.');
@@ -607,8 +448,19 @@ export default function AdminDashboardModal({
     [orders]
   );
 
+  const pendingCancelCount = useMemo(
+    () => orders.filter((o) => o.status === 'cancel_requested').length,
+    [orders]
+  );
+
   const openOrdersCount = useMemo(
-    () => orders.filter((o) => o.status === 'saved' || o.status === 'sent_whatsapp').length,
+    () =>
+      orders.filter(
+        (o) =>
+          o.status === 'saved' ||
+          o.status === 'sent_whatsapp' ||
+          o.status === 'cancel_requested'
+      ).length,
     [orders]
   );
 
@@ -618,7 +470,9 @@ export default function AdminDashboardModal({
         .filter(
           (o) =>
             Boolean(o.eventDate) &&
-            (o.status === 'confirmed' || o.status === 'sent_whatsapp')
+            (o.status === 'confirmed' ||
+              o.status === 'sent_whatsapp' ||
+              o.status === 'cancel_requested')
         )
         .map((o) => ({
           id: o.id,
@@ -647,7 +501,7 @@ export default function AdminDashboardModal({
       id: 'orders',
       label: 'Pedidos & Reservas',
       count: orders.length,
-      alertCount: pendingApprovalCount,
+      alertCount: pendingApprovalCount + pendingCancelCount,
       icon: ShoppingBag,
     },
     { id: 'reviews', label: 'Depoimentos', count: reviews.length, icon: MessageSquare },
@@ -885,7 +739,7 @@ export default function AdminDashboardModal({
                   </div>
                 )}
 
-                {pendingApprovalCount > 0 && activeTab !== 'orders' && (
+                {(pendingApprovalCount > 0 || pendingCancelCount > 0) && activeTab !== 'orders' && (
                   <div className="p-4 rounded-2xl bg-pink-50 border border-pink-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                       <div className="w-9 h-9 rounded-xl bg-pink-500 text-white flex items-center justify-center shrink-0">
@@ -893,11 +747,22 @@ export default function AdminDashboardModal({
                       </div>
                       <div>
                         <p className="text-xs font-bold text-pink-950">
-                          {pendingApprovalCount} pedido{pendingApprovalCount > 1 ? 's' : ''} aguardando
-                          sua verificação e aceitação
+                          {pendingApprovalCount > 0 && (
+                            <>
+                              {pendingApprovalCount} pedido
+                              {pendingApprovalCount > 1 ? 's aguardando' : ' aguardando'} aceitação
+                            </>
+                          )}
+                          {pendingApprovalCount > 0 && pendingCancelCount > 0 && ' · '}
+                          {pendingCancelCount > 0 && (
+                            <>
+                              {pendingCancelCount} solicitação
+                              {pendingCancelCount > 1 ? 'ões' : ''} de cancelamento
+                            </>
+                          )}
                         </p>
                         <p className="text-[11px] text-pink-700">
-                          Confira a data, o horário e clique em Aceitar Pedido ou Recusar.
+                          Confira na aba de Pedidos &amp; Reservas para aprovar ou recusar.
                         </p>
                       </div>
                     </div>
@@ -905,7 +770,11 @@ export default function AdminDashboardModal({
                       type="button"
                       onClick={() => {
                         setActiveTab('orders');
-                        setOrderStatusFilter('sent_whatsapp');
+                        setOrderStatusFilter(
+                          pendingCancelCount > 0 && pendingApprovalCount === 0
+                            ? 'cancel_requested'
+                            : 'sent_whatsapp'
+                        );
                       }}
                       className="shrink-0 bg-pink-500 hover:bg-pink-600 text-white px-4 py-2.5 rounded-xl text-xs font-bold transition-colors"
                     >
@@ -1005,6 +874,15 @@ export default function AdminDashboardModal({
                                     >
                                       <CheckCircle2 size={13} />
                                       Aceitar
+                                    </button>
+                                  ) : order.status === 'cancel_requested' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleUpdateOrderStatus(order, 'cancelled')}
+                                      className="inline-flex items-center gap-1 bg-orange-600 hover:bg-orange-700 text-white px-2.5 py-1.5 rounded-lg text-[11px] font-bold"
+                                    >
+                                      <Ban size={13} />
+                                      Aprovar Cancel.
                                     </button>
                                   ) : (
                                     <span className="text-xs font-medium text-slate-600">
@@ -1654,155 +1532,23 @@ export default function AdminDashboardModal({
                           />
                         </div>
 
-                        <div className="bg-slate-50 p-4 rounded-xl border border-slate-200/70 space-y-4">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                              <label className="block text-xs font-bold text-slate-800">
-                                Fotos da Capa Principal ({heroSlidesForm.length} foto{heroSlidesForm.length === 1 ? '' : 's'} no carrossel)
-                              </label>
-                              <p className="text-[11px] text-slate-500">
-                                Cole o link de uma <strong>pasta inteira do Google Drive</strong> ou adicione várias fotos — elas ficam passando automaticamente na tela inicial.
-                              </p>
-                            </div>
-                          </div>
-
-                          {/* Drive Folder Link Input */}
-                          <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-2">
-                            <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
-                              <FolderOpen size={14} className="text-pink-500" />
-                              Link da Pasta do Google Drive (sincronização automática)
-                            </label>
-                            <div className="flex flex-col sm:flex-row gap-2">
-                              <input
-                                type="text"
-                                value={settingsForm.heroDriveFolderUrl || ''}
-                                onChange={(e) =>
-                                  setSettingsForm({ ...settingsForm, heroDriveFolderUrl: e.target.value })
-                                }
-                                onPaste={(e) => {
-                                  const pasted = e.clipboardData.getData('text').trim();
-                                  if (isGoogleDriveFolderUrl(pasted)) {
-                                    setTimeout(() => void handleFetchHeroDriveFolder(pasted), 80);
-                                  }
-                                }}
-                                placeholder="https://drive.google.com/drive/folders/..."
-                                className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none focus:border-pink-400"
-                              />
-                              <button
-                                type="button"
-                                disabled={isLoadingDriveFolder || !settingsForm.heroDriveFolderUrl?.trim()}
-                                onClick={() => void handleFetchHeroDriveFolder()}
-                                className="shrink-0 flex items-center justify-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-bold disabled:opacity-50"
-                              >
-                                <RefreshCw size={13} className={isLoadingDriveFolder ? 'animate-spin' : ''} />
-                                {isLoadingDriveFolder ? 'Buscando...' : 'Carregar Pasta'}
-                              </button>
-                            </div>
-                            <p className="text-[10px] text-slate-400">
-                              No Google Drive, compartilhe a pasta com Acesso geral: <em>&quot;Qualquer pessoa com o link&quot;</em>. Novas fotos colocadas lá passam automaticamente na capa.
+                        <div className="bg-pink-50/70 p-4 rounded-xl border border-pink-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="space-y-1">
+                            <p className="text-xs font-bold text-slate-900">
+                              Carrossel Automático dos Kits ({products.length} foto{products.length === 1 ? '' : 's'} no catálogo)
+                            </p>
+                            <p className="text-[11px] text-slate-600 leading-relaxed">
+                              A foto principal agora exibe automaticamente todos os kits cadastrados em{' '}
+                              <strong>Kits &amp; Fotos</strong>. Ao adicionar um novo kit ou colocar uma promoção, ela já aparece automaticamente no carrossel com clique direto para o carrinho.
                             </p>
                           </div>
-
-                          {/* Individual Link / Multi-File Upload */}
-                          <div className="flex flex-col sm:flex-row gap-2">
-                            <input
-                              type="text"
-                              value={newHeroPhotoUrl}
-                              onChange={(e) => setNewHeroPhotoUrl(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  void handleAddHeroUrlOrFolder();
-                                }
-                              }}
-                              placeholder="Ou cole o link de uma foto ou pasta do Drive..."
-                              className="flex-1 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none focus:border-pink-400"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => void handleAddHeroUrlOrFolder()}
-                              disabled={!newHeroPhotoUrl.trim() || isLoadingDriveFolder}
-                              className="bg-pink-500 hover:bg-pink-600 text-white px-4 py-2 rounded-xl text-xs font-bold disabled:opacity-50"
-                            >
-                              Adicionar Link
-                            </button>
-                            <label className="inline-flex items-center justify-center gap-1.5 bg-white hover:bg-slate-100 border border-slate-200 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer">
-                              <Upload size={13} />
-                              {isUploadingImage ? 'Comprimindo...' : 'Subir Fotos'}
-                              <input
-                                type="file"
-                                accept="image/*"
-                                multiple
-                                disabled={isUploadingImage}
-                                className="hidden"
-                                onChange={(e) => {
-                                  if (e.target.files) void handleHeroImagesUpload(e.target.files);
-                                  e.target.value = '';
-                                }}
-                              />
-                            </label>
-                          </div>
-
-                          {/* Thumbnails Strip */}
-                          {heroSlidesForm.length > 0 && (
-                            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2.5">
-                              {heroSlidesForm.map((imgUrl, idx) => (
-                                <div
-                                  key={`${idx}-${imgUrl}`}
-                                  className="relative group aspect-square rounded-xl overflow-hidden bg-white border border-slate-200"
-                                >
-                                  <img
-                                    src={getImageUrl(imgUrl)}
-                                    alt={`Capa ${idx + 1}`}
-                                    className="w-full h-full object-cover"
-                                    referrerPolicy="no-referrer"
-                                    onError={(e) => {
-                                      const target = e.target as HTMLImageElement;
-                                      const attempt = Number(target.dataset.driveAttempt || '0') + 1;
-                                      const alt = getGoogleDriveFallbackUrl(imgUrl, attempt);
-                                      if (alt) {
-                                        target.dataset.driveAttempt = String(attempt);
-                                        target.src = alt;
-                                      }
-                                    }}
-                                  />
-                                  <span className="absolute top-1 left-1 bg-black/70 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-md tabular-nums">
-                                    #{idx + 1}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRemoveHeroSlide(idx)}
-                                    aria-label="Remover foto da capa"
-                                    className="absolute top-1 right-1 w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center opacity-90 hover:opacity-100"
-                                  >
-                                    <X size={11} />
-                                  </button>
-                                  {heroSlidesForm.length > 1 && (
-                                    <div className="absolute inset-x-1 bottom-1 flex justify-between opacity-0 group-hover:opacity-100 transition-opacity">
-                                      <button
-                                        type="button"
-                                        disabled={idx === 0}
-                                        onClick={() => handleMoveHeroSlide(idx, -1)}
-                                        aria-label="Mover para esquerda"
-                                        className="w-5 h-5 rounded-md bg-white/90 text-slate-900 flex items-center justify-center disabled:opacity-30"
-                                      >
-                                        <ChevronLeft size={12} />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={idx === heroSlidesForm.length - 1}
-                                        onClick={() => handleMoveHeroSlide(idx, 1)}
-                                        aria-label="Mover para direita"
-                                        className="w-5 h-5 rounded-md bg-white/90 text-slate-900 flex items-center justify-center disabled:opacity-30"
-                                      >
-                                        <ChevronRight size={12} />
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('products')}
+                            className="shrink-0 bg-slate-900 hover:bg-pink-600 text-white px-4 py-2 rounded-xl text-xs font-bold transition-colors"
+                          >
+                            Gerenciar Kits
+                          </button>
                         </div>
 
                         <div className="grid sm:grid-cols-3 gap-3">
@@ -2050,7 +1796,9 @@ export default function AdminDashboardModal({
                         {[
                           { id: 'all', label: 'Todos' },
                           { id: 'sent_whatsapp', label: `Aguardando (${pendingApprovalCount})` },
+                          { id: 'cancel_requested', label: `Cancelamentos (${pendingCancelCount})` },
                           { id: 'confirmed', label: 'Aceitos' },
+                          { id: 'cancelled', label: 'Cancelados' },
                           { id: 'saved', label: 'Salvos' },
                           { id: 'completed', label: 'Concluídos' },
                           { id: 'rejected', label: 'Recusados' },
@@ -2081,6 +1829,8 @@ export default function AdminDashboardModal({
                         {filteredAdminOrders.map((order) => {
                           const phoneDigits = sanitizePhoneDigits(order.customerPhone);
                           const isPendingApproval = order.status === 'sent_whatsapp';
+                          const isCancelRequested = order.status === 'cancel_requested';
+                          const isCancelled = order.status === 'cancelled';
                           const paymentLabel = order.paymentMethod
                             ? PAYMENT_METHOD_LABELS[order.paymentMethod]
                             : null;
@@ -2119,17 +1869,23 @@ export default function AdminDashboardModal({
                           const whatsappReplyText = encodeURIComponent(
                             order.status === 'confirmed'
                               ? `Olá ${order.customerName}! Boa notícia: sua reserva na ${storeSettings.storeName}${order.eventDate ? ` para o dia ${order.eventDate}${timeRangeText ? ` (${timeRangeText})` : ''}` : ''} foi ACEITA! ${locationSummary}${paymentLabel ? ` · Pagamento: ${paymentLabel}` : ''}. Estamos te esperando!`
-                              : order.status === 'rejected'
-                                ? `Olá ${order.customerName}! Sobre seu pedido na ${storeSettings.storeName}${order.eventDate ? ` para ${order.eventDate}` : ''}, infelizmente esse horário ficou indisponível. Podemos escolher outra data ou tema?`
-                                : `Olá ${order.customerName}! Recebemos seu pedido na ${storeSettings.storeName}${order.eventDate ? ` para o dia ${order.eventDate}${timeRangeText ? ` (${timeRangeText})` : ''}` : ''}.`
+                              : order.status === 'cancelled'
+                                ? `Olá ${order.customerName}! Confirmamos o cancelamento do seu pedido na ${storeSettings.storeName}${order.eventDate ? ` (dia ${order.eventDate})` : ''}. Quando precisar de uma nova decoração, estamos à disposição!`
+                                : order.status === 'rejected'
+                                  ? `Olá ${order.customerName}! Sobre seu pedido na ${storeSettings.storeName}${order.eventDate ? ` para ${order.eventDate}` : ''}, infelizmente esse horário ficou indisponível. Podemos escolher outra data ou tema?`
+                                  : `Olá ${order.customerName}! Recebemos seu pedido na ${storeSettings.storeName}${order.eventDate ? ` para o dia ${order.eventDate}${timeRangeText ? ` (${timeRangeText})` : ''}` : ''}.`
                           );
                           return (
                             <div
                               key={order.id}
                               className={`p-5 bg-white rounded-2xl border space-y-3 ${
-                                isPendingApproval
-                                  ? 'border-pink-300 ring-2 ring-pink-100'
-                                  : 'border-slate-200'
+                                isCancelRequested
+                                  ? 'border-orange-300 ring-2 ring-orange-100'
+                                  : isPendingApproval
+                                    ? 'border-pink-300 ring-2 ring-pink-100'
+                                    : isCancelled
+                                      ? 'border-rose-200 bg-rose-50/20'
+                                      : 'border-slate-200'
                               }`}
                             >
                               <div className="flex flex-wrap justify-between items-start gap-3">
@@ -2139,6 +1895,16 @@ export default function AdminDashboardModal({
                                     {isPendingApproval && (
                                       <span className="text-[10px] font-black uppercase tracking-wider bg-pink-500 text-white px-2.5 py-0.5 rounded-full">
                                         Verificar &amp; Aceitar
+                                      </span>
+                                    )}
+                                    {isCancelRequested && (
+                                      <span className="text-[10px] font-black uppercase tracking-wider bg-orange-500 text-white px-2.5 py-0.5 rounded-full">
+                                        Cancelamento Solicitado
+                                      </span>
+                                    )}
+                                    {isCancelled && (
+                                      <span className="text-[10px] font-black uppercase tracking-wider bg-rose-100 text-rose-700 px-2.5 py-0.5 rounded-full">
+                                        Pedido Cancelado
                                       </span>
                                     )}
                                     {order.notifyOnAccept && (
@@ -2196,6 +1962,26 @@ export default function AdminDashboardModal({
                                       >
                                         <XCircle size={14} />
                                         Recusar
+                                      </button>
+                                    </>
+                                  )}
+                                  {isCancelRequested && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleUpdateOrderStatus(order, 'cancelled')}
+                                        className="inline-flex items-center gap-1.5 bg-orange-600 hover:bg-orange-700 text-white px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors"
+                                      >
+                                        <Ban size={14} />
+                                        Aprovar Cancelamento
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleUpdateOrderStatus(order, 'confirmed')}
+                                        className="inline-flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors"
+                                      >
+                                        <CheckCircle2 size={14} />
+                                        Manter Pedido
                                       </button>
                                     </>
                                   )}
@@ -2285,6 +2071,23 @@ export default function AdminDashboardModal({
                                       Contato: <strong className="text-slate-900">{order.customerPhone}</strong>
                                     </span>
                                   )}
+                                </div>
+                              )}
+
+                              {order.cancellationReason && (isCancelRequested || isCancelled) && (
+                                <div
+                                  className={`p-3 rounded-xl border text-xs space-y-1 ${
+                                    isCancelRequested
+                                      ? 'bg-orange-50 border-orange-200 text-orange-900'
+                                      : 'bg-rose-50 border-rose-200 text-rose-900'
+                                  }`}
+                                >
+                                  <p className="font-bold">
+                                    {isCancelRequested
+                                      ? 'Motivo da desistência / solicitação de cancelamento:'
+                                      : 'Pedido cancelado — motivo informado:'}
+                                  </p>
+                                  <p>{order.cancellationReason}</p>
                                 </div>
                               )}
 

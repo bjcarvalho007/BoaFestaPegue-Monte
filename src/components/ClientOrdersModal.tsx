@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   X,
@@ -17,6 +18,7 @@ import {
   Phone,
   CheckCircle2,
   AlertTriangle,
+  Ban,
 } from 'lucide-react';
 import { SavedOrder, OrderStatus } from '../types';
 import { getImageUrl } from '../utils/image';
@@ -33,6 +35,7 @@ interface ClientOrdersModalProps {
   storeLocation?: string;
   onReorder: (order: SavedOrder) => void;
   onDeleteOrder: (orderId: string) => void;
+  onRequestCancellation: (order: SavedOrder, reason: string) => Promise<void>;
 }
 
 const STATUS_BADGES: Record<OrderStatus, { label: string; className: string }> = {
@@ -41,6 +44,8 @@ const STATUS_BADGES: Record<OrderStatus, { label: string; className: string }> =
   confirmed: { label: 'Pedido Aceito!', className: 'bg-emerald-50 text-emerald-700' },
   completed: { label: 'Concluído', className: 'bg-blue-50 text-blue-700' },
   rejected: { label: 'Indisponível / Recusado', className: 'bg-red-50 text-red-600' },
+  cancel_requested: { label: 'Cancelamento Solicitado', className: 'bg-orange-50 text-orange-700' },
+  cancelled: { label: 'Pedido Cancelado', className: 'bg-rose-50 text-rose-700' },
 };
 
 export default function ClientOrdersModal({
@@ -50,7 +55,34 @@ export default function ClientOrdersModal({
   storeLocation = 'Araguaína - TO',
   onReorder,
   onDeleteOrder,
+  onRequestCancellation,
 }: ClientOrdersModalProps) {
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [isSubmittingCancel, setIsSubmittingCancel] = useState(false);
+
+  const handleConfirmCancelRequest = async (order: SavedOrder) => {
+    const trimmed = cancelReason.trim();
+    if (trimmed.length < 3) {
+      setCancelError('Informe o motivo do cancelamento (mínimo 3 caracteres).');
+      return;
+    }
+    setCancelError(null);
+    setIsSubmittingCancel(true);
+    try {
+      await onRequestCancellation(order, trimmed);
+      setCancellingOrderId(null);
+      setCancelReason('');
+    } catch (err) {
+      setCancelError(
+        err instanceof Error ? err.message : 'Não foi possível solicitar o cancelamento.'
+      );
+    } finally {
+      setIsSubmittingCancel(false);
+    }
+  };
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -75,7 +107,7 @@ export default function ClientOrdersModal({
                   Sua Conta
                 </span>
                 <h3 className="text-xl sm:text-2xl font-display font-bold uppercase tracking-tight text-gray-900">
-                  Minhas Compras Salvas
+                  Meus Pedidos &amp; Reservas
                 </h3>
               </div>
               <button
@@ -94,7 +126,7 @@ export default function ClientOrdersModal({
                     <ShoppingBag size={30} />
                   </div>
                   <p className="text-sm font-medium max-w-xs">
-                    Você ainda não tem compras salvas. Adicione kits ao carrinho e clique em
+                    Você ainda não tem pedidos registrados. Adicione kits ao carrinho e clique em
                     <span className="font-bold text-gray-700"> Salvar Compra</span> ou finalize pelo WhatsApp!
                   </p>
                 </div>
@@ -107,13 +139,21 @@ export default function ClientOrdersModal({
                   const fulfillmentLabel = order.fulfillmentType
                     ? FULFILLMENT_TYPE_LABELS[order.fulfillmentType]
                     : null;
+                  const canRequestCancellation =
+                    order.status === 'sent_whatsapp' || order.status === 'confirmed';
+                  const isCancelFormOpen = cancellingOrderId === order.id;
+
                   return (
                     <div
                       key={order.id}
                       className={`p-5 rounded-3xl border space-y-4 ${
                         order.status === 'confirmed'
                           ? 'bg-emerald-50/40 border-emerald-200'
-                          : 'bg-gray-50 border-gray-100'
+                          : order.status === 'cancel_requested'
+                            ? 'bg-orange-50/40 border-orange-200'
+                            : order.status === 'cancelled'
+                              ? 'bg-rose-50/40 border-rose-200'
+                              : 'bg-gray-50 border-gray-100'
                       }`}
                     >
                       <div className="flex flex-wrap justify-between items-start gap-2">
@@ -149,13 +189,15 @@ export default function ClientOrdersModal({
                           )}
                         </div>
 
-                        <button
-                          onClick={() => onDeleteOrder(order.id)}
-                          className="p-2 text-gray-300 hover:text-red-500 rounded-xl hover:bg-white transition-colors"
-                          title="Remover do histórico"
-                        >
-                          <Trash2 size={15} />
-                        </button>
+                        {order.status === 'saved' && (
+                          <button
+                            onClick={() => onDeleteOrder(order.id)}
+                            className="p-2 text-gray-400 hover:text-red-500 rounded-xl hover:bg-white transition-colors"
+                            title="Remover rascunho salvo"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        )}
                       </div>
 
                       {order.status === 'confirmed' && (
@@ -176,6 +218,34 @@ export default function ClientOrdersModal({
                           <span>
                             Infelizmente este horário ou kit ficou indisponível. Escolha outra data ou fale conosco no WhatsApp.
                           </span>
+                        </div>
+                      )}
+
+                      {order.status === 'cancel_requested' && (
+                        <div className="p-3.5 rounded-2xl bg-orange-50 border border-orange-200 text-orange-900 text-xs space-y-1">
+                          <div className="font-bold flex items-center gap-1.5">
+                            <Clock size={14} className="text-orange-600 shrink-0" />
+                            <span>Aguardando aprovação do cancelamento pelo administrador</span>
+                          </div>
+                          {order.cancellationReason && (
+                            <p className="text-orange-800">
+                              Motivo informado: <strong>{order.cancellationReason}</strong>
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {order.status === 'cancelled' && (
+                        <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-xs space-y-1">
+                          <div className="font-bold flex items-center gap-1.5">
+                            <Ban size={14} className="text-rose-600 shrink-0" />
+                            <span>Pedido Cancelado — cancelamento aprovado pelo administrador.</span>
+                          </div>
+                          {order.cancellationReason && (
+                            <p className="text-rose-800">
+                              Motivo: <strong>{order.cancellationReason}</strong>
+                            </p>
+                          )}
                         </div>
                       )}
 
@@ -242,6 +312,50 @@ export default function ClientOrdersModal({
                         </p>
                       )}
 
+                      {isCancelFormOpen && (
+                        <div className="p-4 rounded-2xl bg-white border border-orange-200 space-y-3">
+                          <p className="text-xs font-bold text-gray-900">
+                            Solicitar cancelamento deste pedido
+                          </p>
+                          <p className="text-[11px] text-gray-500 leading-relaxed">
+                            Pedidos já enviados não podem ser apagados diretamente. Informe o motivo da desistência para notificar o administrador e aguardar a aprovação.
+                          </p>
+                          <textarea
+                            rows={3}
+                            maxLength={500}
+                            value={cancelReason}
+                            onChange={(e) => setCancelReason(e.target.value)}
+                            placeholder="Ex: Mudança de data do evento, imprevisto familiar..."
+                            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-orange-400 resize-none"
+                          />
+                          {cancelError && (
+                            <p className="text-[11px] font-semibold text-red-600">{cancelError}</p>
+                          )}
+                          <div className="flex flex-wrap justify-end gap-2">
+                            <button
+                              type="button"
+                              disabled={isSubmittingCancel}
+                              onClick={() => {
+                                setCancellingOrderId(null);
+                                setCancelReason('');
+                                setCancelError(null);
+                              }}
+                              className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-100"
+                            >
+                              Voltar
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSubmittingCancel}
+                              onClick={() => void handleConfirmCancelRequest(order)}
+                              className="px-4 py-2 rounded-xl text-xs font-bold bg-orange-600 hover:bg-orange-700 text-white disabled:opacity-60"
+                            >
+                              {isSubmittingCancel ? 'Enviando...' : 'Enviar Solicitação'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
                       <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-gray-200/70">
                         <div>
                           <span className="text-[10px] font-bold uppercase tracking-widest text-gray-400 block">
@@ -251,16 +365,32 @@ export default function ClientOrdersModal({
                             R$ {order.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                           </span>
                         </div>
-                        <button
-                          onClick={() => {
-                            onReorder(order);
-                            onClose();
-                          }}
-                          className="flex items-center gap-2 bg-black hover:bg-pink-500 text-white px-5 py-3 rounded-2xl text-xs font-black uppercase tracking-wider transition-colors shadow-md"
-                        >
-                          <RotateCcw size={14} />
-                          Comprar Novamente
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {canRequestCancellation && !isCancelFormOpen && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCancellingOrderId(order.id);
+                                setCancelReason('');
+                                setCancelError(null);
+                              }}
+                              className="flex items-center gap-1.5 bg-white hover:bg-orange-50 text-orange-700 border border-orange-200 px-4 py-3 rounded-2xl text-xs font-bold transition-colors"
+                            >
+                              <Ban size={13} />
+                              Solicitar Cancelamento
+                            </button>
+                          )}
+                          <button
+                            onClick={() => {
+                              onReorder(order);
+                              onClose();
+                            }}
+                            className="flex items-center gap-2 bg-black hover:bg-pink-500 text-white px-5 py-3 rounded-2xl text-xs font-black uppercase tracking-wider transition-colors shadow-md"
+                          >
+                            <RotateCcw size={14} />
+                            Comprar Novamente
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );

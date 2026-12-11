@@ -22,6 +22,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile } from '../types';
 import { getImageUrl } from '../utils/image';
 import { sanitizeExternalUrl, sanitizeMailtoEmail } from '../utils/security';
+import PWAInstallButton from './PWAInstallButton';
 
 interface NavbarProps {
   storeName: string;
@@ -114,6 +115,8 @@ export default function Navbar({
           </div>
 
           <div className="flex items-center gap-2 md:gap-3">
+            <PWAInstallButton compact />
+
             <button
               className="xl:hidden p-2 text-gray-600 hover:bg-gray-100 rounded-full transition-colors"
               onClick={() => setIsMobileSearchOpen((prev) => !prev)}
@@ -428,6 +431,7 @@ export default function Navbar({
                       </button>
                     </>
                   )}
+                  <PWAInstallButton />
                 </div>
               </div>
 
