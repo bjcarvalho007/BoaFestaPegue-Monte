@@ -17,6 +17,11 @@ async function startServer() {
 
   app.set('trust proxy', 1);
 
+  app.use((_req, res, next) => {
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    next();
+  });
+
   app.get('/api/drive-folder', async (req, res) => {
     const rawParam = req.query.folder || req.query.url || req.query.folderId;
     const folderInput = Array.isArray(rawParam)

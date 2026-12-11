@@ -5,6 +5,8 @@
 
 import {
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   updateProfile,
@@ -171,9 +173,42 @@ export function isAdminEmail(email?: string | null): boolean {
   return ADMIN_EMAILS.includes(email.trim().toLowerCase());
 }
 
-export async function signInWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
+export async function signInWithGoogle(): Promise<'popup' | 'redirect'> {
+  try {
+    await signInWithPopup(auth, googleProvider);
+    return 'popup';
+  } catch (err: unknown) {
+    const code = (err && typeof err === 'object' ? (err as { code?: string }).code : undefined) || '';
+    const isTopLevelWindow = typeof window !== 'undefined' && window.self === window.top;
+    const shouldFallbackToRedirect =
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/internal-error' ||
+      code === 'auth/web-storage-unsupported';
+
+    if (isTopLevelWindow && shouldFallbackToRedirect) {
+      await signInWithRedirect(auth, googleProvider);
+      return 'redirect';
+    }
+    throw err;
+  }
+}
+
+export async function completeRedirectSignIn(): Promise<User | null> {
+  try {
+    const result = await getRedirectResult(auth);
+    return result?.user ?? null;
+  } catch (err: unknown) {
+    const code = (err && typeof err === 'object' ? (err as { code?: string }).code : undefined) || '';
+    if (
+      code === 'auth/popup-closed-by-user' ||
+      code === 'auth/cancelled-popup-request' ||
+      code === 'auth/no-auth-event'
+    ) {
+      return null;
+    }
+    throw err;
+  }
 }
 
 export async function signInWithApple(): Promise<User> {

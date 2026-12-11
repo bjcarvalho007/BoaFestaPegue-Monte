@@ -115,7 +115,7 @@ export default function Navbar({
           </div>
 
           <div className="flex items-center gap-2 md:gap-3">
-            <PWAInstallButton compact />
+            <PWAInstallButton variant="navbar" />
 
             <button
               className="xl:hidden p-2 text-gray-600 hover:bg-gray-100 rounded-full transition-colors"
@@ -431,7 +431,7 @@ export default function Navbar({
                       </button>
                     </>
                   )}
-                  <PWAInstallButton />
+                  <PWAInstallButton variant="drawer" />
                 </div>
               </div>
 

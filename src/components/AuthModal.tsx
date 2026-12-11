@@ -18,6 +18,7 @@ import {
   Copy,
   Check,
   ArrowLeft,
+  ExternalLink,
 } from 'lucide-react';
 import {
   signInWithGoogle,
@@ -26,6 +27,7 @@ import {
   registerWithEmail,
   resetPasswordByEmail,
 } from '../services/firebaseService';
+import PWAInstallButton from './PWAInstallButton';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -34,24 +36,54 @@ interface AuthModalProps {
   subtitle?: string;
 }
 
+type AuthProviderContext = 'google' | 'apple' | 'email';
+
 interface ParsedAuthError {
   message: string;
   code?: string;
   isUnauthorizedDomain?: boolean;
+  suggestNewTab?: boolean;
 }
 
-function parseAuthError(err: unknown): ParsedAuthError {
+function isEmbeddedIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function parseAuthError(err: unknown, provider: AuthProviderContext): ParsedAuthError {
   const fbErr = (err && typeof err === 'object' ? err : {}) as { code?: string; message?: string };
   const code = fbErr.code;
+  const inIframe = isEmbeddedIframe();
 
   switch (code) {
     case 'auth/popup-closed-by-user':
     case 'auth/cancelled-popup-request':
-      return { code, message: 'A janela de login foi fechada antes de concluir.' };
+      return {
+        code,
+        suggestNewTab: inIframe && provider === 'google',
+        message: inIframe && provider === 'google'
+          ? 'A janela de login do Google foi fechada ou bloqueada na pré-visualização. Tente novamente ou abra o site em uma nova aba.'
+          : 'A janela de login foi fechada antes de concluir.',
+      };
     case 'auth/popup-blocked':
       return {
         code,
-        message: 'O navegador bloqueou o pop-up de login. Permita pop-ups para este site e tente novamente.',
+        suggestNewTab: inIframe,
+        message: inIframe
+          ? 'O navegador bloqueou o pop-up do Google dentro desta pré-visualização. Abra em uma nova aba ou permita pop-ups.'
+          : 'O navegador bloqueou o pop-up de login. Permita pop-ups para este site e tente novamente.',
+      };
+    case 'auth/operation-not-supported-in-this-environment':
+    case 'auth/web-storage-unsupported':
+      return {
+        code,
+        suggestNewTab: inIframe,
+        message:
+          'Este ambiente restringiu cookies/armazenamento do pop-up. Abra o site em uma nova aba para entrar com o Google.',
       };
     case 'auth/unauthorized-domain':
       return {
@@ -64,7 +96,9 @@ function parseAuthError(err: unknown): ParsedAuthError {
       return {
         code,
         message:
-          'Este provedor de login ainda não está ativado ou configurado corretamente no Firebase Console (Authentication → Sign-in method).',
+          provider === 'google'
+            ? 'O login com Google ainda não está ativado no Firebase Console (Authentication → Sign-in method → Google).'
+            : 'Este provedor de login ainda não está ativado ou configurado corretamente no Firebase Console (Authentication → Sign-in method).',
       };
     case 'auth/account-exists-with-different-credential':
       return {
@@ -75,10 +109,24 @@ function parseAuthError(err: unknown): ParsedAuthError {
     case 'auth/missing-or-invalid-nonce':
     case 'auth/invalid-oauth-provider':
     case 'auth/internal-error':
+      if (provider === 'apple') {
+        return {
+          code,
+          message:
+            'Falha de configuração do provedor Apple no Firebase (é necessário configurar Service ID / Team ID / Key no Apple Developer + Firebase Console).',
+        };
+      }
       return {
         code,
-        message:
-          'Falha de configuração do provedor no Firebase (para login com Apple na web, é necessário configurar Service ID / Team ID / Key no Apple Developer + Firebase Console).',
+        suggestNewTab: inIframe,
+        message: inIframe
+          ? 'O login com Google foi bloqueado dentro desta pré-visualização (cookies ou pop-up restritos). Abra o site em uma nova aba para entrar normalmente.'
+          : 'Erro temporário ao abrir o login do Google. Verifique se cookies/pop-ups estão liberados ou entre usando seu e-mail e senha.',
+      };
+    case 'auth/network-request-failed':
+      return {
+        code,
+        message: 'Falha de conexão com a internet ao tentar autenticar. Verifique sua rede e tente novamente.',
       };
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
@@ -95,6 +143,7 @@ function parseAuthError(err: unknown): ParsedAuthError {
     default:
       return {
         code,
+        suggestNewTab: inIframe && provider === 'google',
         message: fbErr.message || 'Não foi possível concluir o acesso. Tente novamente.',
       };
   }
@@ -124,11 +173,13 @@ export default function AuthModal({ isOpen, onClose, onSuccess, subtitle }: Auth
     setErrorInfo(null);
     setIsLoading(true);
     try {
-      await signInWithGoogle();
-      onSuccess?.();
-      onClose();
+      const flow = await signInWithGoogle();
+      if (flow === 'popup') {
+        onSuccess?.();
+        onClose();
+      }
     } catch (err: unknown) {
-      setErrorInfo(parseAuthError(err));
+      setErrorInfo(parseAuthError(err, 'google'));
     } finally {
       setIsLoading(false);
     }
@@ -142,7 +193,7 @@ export default function AuthModal({ isOpen, onClose, onSuccess, subtitle }: Auth
       onSuccess?.();
       onClose();
     } catch (err: unknown) {
-      setErrorInfo(parseAuthError(err));
+      setErrorInfo(parseAuthError(err, 'apple'));
     } finally {
       setIsLoading(false);
     }
@@ -170,7 +221,7 @@ export default function AuthModal({ isOpen, onClose, onSuccess, subtitle }: Auth
       onSuccess?.();
       onClose();
     } catch (err: unknown) {
-      setErrorInfo(parseAuthError(err));
+      setErrorInfo(parseAuthError(err, 'email'));
     } finally {
       setIsLoading(false);
     }
@@ -249,6 +300,17 @@ export default function AuthModal({ isOpen, onClose, onSuccess, subtitle }: Auth
                         {copiedDomain ? 'Copiado' : 'Copiar domínio'}
                       </button>
                     </div>
+                  )}
+                  {errorInfo.suggestNewTab && typeof window !== 'undefined' && (
+                    <a
+                      href={window.location.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full inline-flex items-center justify-center gap-1.5 bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded-xl text-[11px] font-bold transition-colors"
+                    >
+                      <ExternalLink size={13} />
+                      Abrir em Nova Aba para Entrar com Google
+                    </a>
                   )}
                 </div>
               )}
@@ -447,6 +509,8 @@ export default function AuthModal({ isOpen, onClose, onSuccess, subtitle }: Auth
                   </button>
                 )}
               </form>
+
+              <PWAInstallButton variant="auth" />
             </div>
           </motion.div>
         </>

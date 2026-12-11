@@ -52,6 +52,7 @@ import {
   loadUserCart,
   saveUserCart,
   isAdminEmail,
+  completeRedirectSignIn,
 } from './services/firebaseService';
 import {
   ArrowRight,
@@ -157,6 +158,10 @@ export default function App() {
   };
 
   useEffect(() => {
+    void completeRedirectSignIn().catch(() => {
+      showToast('Não foi possível concluir o login com Google. Tente novamente.');
+    });
+
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
         clearPermissionChannel('profile');
