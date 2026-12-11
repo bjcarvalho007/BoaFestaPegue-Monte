@@ -443,7 +443,7 @@ export default function ClientProfileModal({
 
               {activeTab === 'notifications' && userProfile.role === 'admin' && (
                 <div className="space-y-4">
-                  <DeviceNotificationToggle storeDefaultSound={storeDefaultSound} />
+                  <DeviceNotificationToggle storeDefaultSound={storeDefaultSound} userProfile={userProfile} />
 
                   <div className="p-4 rounded-2xl bg-pink-50/70 border border-pink-100 space-y-1">
                     <p className="text-xs font-bold text-gray-900 flex items-center gap-2">

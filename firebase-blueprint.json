@@ -139,6 +139,20 @@
         "userId": { "type": "string", "maxLength": 128 }
       },
       "required": ["author", "text", "rating", "date"]
+    },
+    "PushSubscription": {
+      "title": "PushSubscription",
+      "description": "Inscrição Web Push para envio de notificações em segundo plano mesmo com o app fechado",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "endpoint": { "type": "string", "maxLength": 2048 },
+        "p256dh": { "type": "string", "maxLength": 512 },
+        "auth": { "type": "string", "maxLength": 256 },
+        "role": { "type": "string", "enum": ["admin", "client"] },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "endpoint", "p256dh", "auth", "role", "updatedAt"]
     }
   },
   "firestore": {
@@ -169,6 +183,10 @@
     "/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/Review" },
       "description": "Depoimentos públicos dos clientes"
+    },
+    "/pushSubscriptions/{subId}": {
+      "schema": { "$ref": "#/entities/PushSubscription" },
+      "description": "Inscrições Web Push de clientes e administradores para alertas em segundo plano"
     }
   }
 }

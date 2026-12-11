@@ -85,6 +85,7 @@ import {
   getUserPreferredSound,
   setUserPreferredSound,
 } from '../utils/notificationSound';
+import { broadcastPushViaPush, notifyUserViaPush } from '../utils/pushClient';
 import NotificationSoundPicker from './NotificationSoundPicker';
 import DeviceNotificationToggle from './DeviceNotificationToggle';
 
@@ -388,17 +389,24 @@ export default function AdminDashboardModal({
       showToast('error', 'Digite uma mensagem para o aviso (mínimo 3 caracteres).');
       return;
     }
+    const cleanAnnouncementTitle = announcementTitleDraft.trim() || 'Aviso da Boa Festa';
+    const sentAt = new Date().toISOString();
     setIsSaving(true);
     try {
       await saveStoreSettings({
         ...storeSettings,
         ...settingsForm,
         notificationSound: storeSoundDraft,
-        announcementTitle: announcementTitleDraft.trim() || 'Aviso da Boa Festa',
+        announcementTitle: cleanAnnouncementTitle,
         announcementMessage: cleanMsg,
-        announcementSentAt: new Date().toISOString(),
+        announcementSentAt: sentAt,
       });
-      showToast('success', 'Aviso enviado! Os usuários receberão o alerta com som.');
+      void broadcastPushViaPush({
+        title: cleanAnnouncementTitle,
+        body: cleanMsg,
+        tag: `boa-festa-aviso-${sentAt}`,
+      });
+      showToast('success', 'Aviso enviado! Os usuários receberão a notificação no aparelho.');
     } catch {
       showToast('error', 'Erro ao enviar aviso. Verifique se as regras do Firestore foram publicadas.');
     } finally {
@@ -435,6 +443,12 @@ export default function AdminDashboardModal({
     setIsSaving(true);
     try {
       await sendOrderAdminNotice(order.id, cleanMsg);
+      void notifyUserViaPush({
+        targetUserId: order.userId,
+        title: 'Novo Aviso sobre seu Pedido · Boa Festa',
+        body: cleanMsg,
+        tag: `boa-festa-order-notice-${order.id}`,
+      });
       setNoticeOrderId(null);
       setOrderNoticeDraft('');
       showToast('success', `Aviso enviado para ${order.customerName}!`);
@@ -448,6 +462,35 @@ export default function AdminDashboardModal({
   const handleUpdateOrderStatus = async (order: SavedOrder, status: OrderStatus) => {
     try {
       await updateOrderStatus(order, status);
+      if (status === 'confirmed') {
+        void notifyUserViaPush({
+          targetUserId: order.userId,
+          title: 'Pedido Aceito! · Boa Festa',
+          body: `Boa notícia, ${order.customerName.split(' ')[0]}! Sua reserva foi aceita pelo administrador.`,
+          tag: 'boa-festa-order-confirmed',
+        });
+      } else if (status === 'cancelled') {
+        void notifyUserViaPush({
+          targetUserId: order.userId,
+          title: 'Pedido Cancelado · Boa Festa',
+          body: 'Seu pedido de cancelamento foi aprovado pelo administrador.',
+          tag: 'boa-festa-order-cancelled',
+        });
+      } else if (status === 'rejected') {
+        void notifyUserViaPush({
+          targetUserId: order.userId,
+          title: 'Horário Indisponível · Boa Festa',
+          body: 'Um dos seus pedidos ficou indisponível neste horário. Confira os detalhes no app.',
+          tag: 'boa-festa-order-rejected',
+        });
+      } else if (status === 'completed') {
+        void notifyUserViaPush({
+          targetUserId: order.userId,
+          title: 'Pedido Concluído · Boa Festa',
+          body: 'Seu pedido foi marcado como concluído. Obrigado por celebrar com a Boa Festa!',
+          tag: 'boa-festa-order-completed',
+        });
+      }
       const feedback =
         status === 'confirmed'
           ? 'Pedido aceito e horário reservado!'
@@ -1578,7 +1621,10 @@ export default function AdminDashboardModal({
                 {activeTab === 'notifications' && (
                   <div className="grid lg:grid-cols-2 gap-6">
                     <div className="space-y-6">
-                      <DeviceNotificationToggle storeDefaultSound={storeSoundDraft} />
+                      <DeviceNotificationToggle
+                        storeDefaultSound={storeSoundDraft}
+                        userProfile={currentAdmin}
+                      />
 
                       <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
                         <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">

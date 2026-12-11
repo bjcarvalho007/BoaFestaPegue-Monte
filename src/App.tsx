@@ -43,6 +43,11 @@ import {
   showDeviceNotification,
   DeviceNotificationStatus,
 } from './utils/notificationSound';
+import {
+  syncPushSubscription,
+  unsubscribeFromPush,
+  notifyAdminsViaPush,
+} from './utils/pushClient';
 import { auth } from './firebase';
 import {
   DEFAULT_STORE_SETTINGS,
@@ -160,6 +165,12 @@ export default function App() {
   useEffect(() => {
     isAdminRef.current = userProfile?.role === 'admin';
   }, [userProfile?.role]);
+
+  useEffect(() => {
+    if (authReady && userProfile && devicePushStatus === 'granted') {
+      void syncPushSubscription(userProfile);
+    }
+  }, [authReady, userProfile, devicePushStatus]);
 
   const showToast = (msg: string) => {
     setAppToast(msg);
@@ -683,6 +694,11 @@ export default function App() {
         ]);
       }
       if (status === 'sent_whatsapp') {
+        void notifyAdminsViaPush({
+          title: 'Novo Pedido Recebido! · Boa Festa',
+          body: `${userProfile.displayName} enviou um pedido de R$ ${total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}${eventDate ? ` para ${eventDate}` : ''}.`,
+          tag: 'boa-festa-admin-new-order',
+        });
         setCartItems([]);
         setIsCartOpen(false);
       }
@@ -726,6 +742,11 @@ export default function App() {
           )
         );
       }
+      void notifyAdminsViaPush({
+        title: 'Solicitação de Cancelamento · Boa Festa',
+        body: `${order.customerName} pediu cancelamento: ${reason.trim().slice(0, 140)}`,
+        tag: 'boa-festa-admin-cancel',
+      });
       showToast('Solicitação de cancelamento enviada ao administrador.');
     } catch (err) {
       showToast(
@@ -738,6 +759,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    await unsubscribeFromPush();
     await logoutUser();
     showToast('Você saiu da sua conta.');
   };
@@ -831,13 +853,14 @@ export default function App() {
                 void requestDeviceNotificationPermission().then((next) => {
                   setDevicePushStatus(next);
                   if (next === 'granted') {
+                    void syncPushSubscription(userProfile);
                     playNotificationSound(
                       isAdmin
                         ? resolveEffectiveNotificationSound(storeSettings.notificationSound)
                         : storeSettings.notificationSound || 'chime'
                     );
                     void showDeviceNotification('Notificações Ativadas · Boa Festa', {
-                      body: 'Agora você verá aceites, cancelamentos e avisos na hora no seu aparelho!',
+                      body: 'Agora você verá aceites, cancelamentos e avisos mesmo com o aplicativo fechado!',
                       tag: 'boa-festa-welcome',
                     });
                     showToast('Notificações no celular ativadas!');

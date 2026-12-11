@@ -5,7 +5,7 @@
 
 import { useState, useEffect } from 'react';
 import { BellRing, CheckCircle2, AlertCircle, Send } from 'lucide-react';
-import { NotificationSoundId } from '../types';
+import { NotificationSoundId, UserProfile } from '../types';
 import {
   DeviceNotificationStatus,
   getDeviceNotificationPermission,
@@ -14,15 +14,18 @@ import {
   resolveEffectiveNotificationSound,
   showDeviceNotification,
 } from '../utils/notificationSound';
+import { syncPushSubscription } from '../utils/pushClient';
 
 interface DeviceNotificationToggleProps {
   storeDefaultSound?: NotificationSoundId;
+  userProfile?: UserProfile | null;
   compact?: boolean;
   onStatusChange?: (status: DeviceNotificationStatus) => void;
 }
 
 export default function DeviceNotificationToggle({
   storeDefaultSound = 'chime',
+  userProfile,
   compact = false,
   onStatusChange,
 }: DeviceNotificationToggleProps) {
@@ -33,8 +36,12 @@ export default function DeviceNotificationToggle({
   const [testSent, setTestSent] = useState(false);
 
   useEffect(() => {
-    setStatus(getDeviceNotificationPermission());
-  }, []);
+    const current = getDeviceNotificationPermission();
+    setStatus(current);
+    if (current === 'granted') {
+      void syncPushSubscription(userProfile);
+    }
+  }, [userProfile]);
 
   const handleEnable = async () => {
     setIsRequesting(true);
@@ -43,9 +50,10 @@ export default function DeviceNotificationToggle({
       setStatus(next);
       onStatusChange?.(next);
       if (next === 'granted') {
+        void syncPushSubscription(userProfile);
         playNotificationSound(resolveEffectiveNotificationSound(storeDefaultSound));
         await showDeviceNotification('Notificações Ativadas · Boa Festa', {
-          body: 'Tudo certo! Agora você receberá avisos de pedidos, aceites e recados direto neste aparelho.',
+          body: 'Tudo certo! Agora você receberá avisos mesmo com o aplicativo fechado.',
           tag: 'boa-festa-welcome',
         });
       }
@@ -55,9 +63,10 @@ export default function DeviceNotificationToggle({
   };
 
   const handleTest = async () => {
+    void syncPushSubscription(userProfile);
     playNotificationSound(resolveEffectiveNotificationSound(storeDefaultSound));
     const shown = await showDeviceNotification('Teste de Notificação · Boa Festa', {
-      body: 'É assim que você será alertado na tela do seu celular sempre que houver novidades!',
+      body: 'É assim que você será alertado no seu celular, mesmo fora do aplicativo!',
       tag: `boa-festa-test-${Date.now()}`,
     });
     if (shown) {
@@ -73,7 +82,7 @@ export default function DeviceNotificationToggle({
         <div>
           <p className="font-bold text-gray-800">Notificações do aparelho indisponíveis aqui</p>
           <p className="text-[11px] text-gray-500 mt-0.5">
-            No iPhone/iPad, instale o app na Tela de Início pelo Safari para liberar notificações na barra do celular.
+            No iPhone/iPad, instale o app na Tela de Início pelo Safari para liberar notificações mesmo com o app fechado.
           </p>
         </div>
       </div>
@@ -113,10 +122,10 @@ export default function DeviceNotificationToggle({
             </p>
             <p className="text-[11px] text-gray-600 leading-relaxed mt-0.5">
               {status === 'granted'
-                ? 'Qualquer aceite, cancelamento ou aviso do administrador aparecerá na barra de notificações deste aparelho.'
+                ? 'Qualquer aceite, cancelamento ou aviso aparecerá na barra de notificações deste aparelho, mesmo com o aplicativo fechado.'
                 : status === 'denied'
                   ? 'Para receber na barra do celular, toque no cadeado ao lado do endereço do site e permita Notificações.'
-                  : 'Receba um alerta visual direto no seu celular ou computador assim que houver qualquer alteração.'}
+                  : 'Receba alertas na hora no seu celular ou computador, mesmo se o aplicativo não estiver aberto.'}
             </p>
           </div>
         </div>

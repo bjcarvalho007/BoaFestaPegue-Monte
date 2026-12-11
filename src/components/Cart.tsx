@@ -36,6 +36,7 @@ import {
   getDeviceNotificationPermission,
   requestDeviceNotificationPermission,
 } from '../utils/notificationSound';
+import { syncPushSubscription } from '../utils/pushClient';
 import {
   getReservedQuantityForSlot,
   getOccupiedRangesForProductOnDate,
@@ -690,7 +691,13 @@ export default function Cart({
                             const checked = e.target.checked;
                             setNotifyOnAccept(checked);
                             if (checked && getDeviceNotificationPermission() === 'default') {
-                              void requestDeviceNotificationPermission();
+                              void requestDeviceNotificationPermission().then((res) => {
+                                if (res === 'granted') {
+                                  void syncPushSubscription(userProfile);
+                                }
+                              });
+                            } else if (checked && getDeviceNotificationPermission() === 'granted') {
+                              void syncPushSubscription(userProfile);
                             }
                           }}
                           className="mt-0.5 accent-pink-500 rounded"
