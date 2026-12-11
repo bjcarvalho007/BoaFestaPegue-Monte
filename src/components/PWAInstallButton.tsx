@@ -34,23 +34,7 @@ export default function PWAInstallButton({
   const renderTrigger = () => {
     if (resolvedVariant === 'navbar') {
       if (isInstalled) {
-        return (
-          <button
-            type="button"
-            onClick={handleClick}
-            className="relative p-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-full transition-colors shrink-0"
-            title="Aplicativo Boa Festa instalado"
-            aria-label="Aplicativo Boa Festa instalado"
-          >
-            <Smartphone size={17} />
-            <span
-              className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-600 text-white flex items-center justify-center border border-white"
-              aria-hidden="true"
-            >
-              <CheckCircle2 size={9} strokeWidth={3} />
-            </span>
-          </button>
-        );
+        return null;
       }
 
       return (
@@ -68,36 +52,32 @@ export default function PWAInstallButton({
     }
 
     if (resolvedVariant === 'auth') {
+      if (isInstalled) {
+        return null;
+      }
+
       return (
         <div className="mt-5 pt-4 border-t border-gray-100 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
-            <div
-              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                isInstalled ? 'bg-emerald-50 text-emerald-600' : 'bg-pink-50 text-pink-500'
-              }`}
-            >
-              {isInstalled ? <CheckCircle2 size={16} /> : <Smartphone size={16} />}
+            <div className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 bg-pink-50 text-pink-500">
+              <Smartphone size={16} />
             </div>
             <div className="min-w-0">
               <p className="text-[11px] font-bold text-gray-800 truncate">
-                {isInstalled ? 'App Boa Festa instalado' : 'Acesso rápido no celular'}
+                Acesso rápido no celular
               </p>
               <p className="text-[10px] text-gray-400 truncate">
-                {isInstalled ? 'Ícone salvo na tela inicial' : 'Adicione à tela inicial'}
+                Adicione à tela inicial
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={handleClick}
-            className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-colors ${
-              isInstalled
-                ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
-                : 'bg-pink-50 hover:bg-pink-100 text-pink-700 border-pink-200'
-            }`}
+            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-colors bg-pink-50 hover:bg-pink-100 text-pink-700 border-pink-200"
           >
-            {isInstalled ? <CheckCircle2 size={13} /> : <Download size={13} />}
-            <span>{isInstalled ? 'Instalado' : 'Instalar App'}</span>
+            <Download size={13} />
+            <span>Instalar App</span>
           </button>
         </div>
       );
