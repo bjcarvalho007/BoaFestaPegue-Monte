@@ -19,9 +19,18 @@ import {
   CheckCircle2,
   AlertTriangle,
   Ban,
+  Volume2,
+  VolumeX,
+  MessageSquare,
 } from 'lucide-react';
-import { SavedOrder, OrderStatus } from '../types';
+import { NotificationSoundId, SavedOrder, OrderStatus } from '../types';
 import { getImageUrl } from '../utils/image';
+import {
+  getNotificationSoundLabel,
+  getUserPreferredSound,
+  setUserPreferredSound,
+} from '../utils/notificationSound';
+import NotificationSoundPicker from './NotificationSoundPicker';
 import {
   PAYMENT_METHOD_LABELS,
   FULFILLMENT_TYPE_LABELS,
@@ -33,6 +42,7 @@ interface ClientOrdersModalProps {
   onClose: () => void;
   orders: SavedOrder[];
   storeLocation?: string;
+  storeDefaultSound?: NotificationSoundId;
   onReorder: (order: SavedOrder) => void;
   onDeleteOrder: (orderId: string) => void;
   onRequestCancellation: (order: SavedOrder, reason: string) => Promise<void>;
@@ -53,6 +63,7 @@ export default function ClientOrdersModal({
   onClose,
   orders,
   storeLocation = 'Araguaína - TO',
+  storeDefaultSound = 'chime',
   onReorder,
   onDeleteOrder,
   onRequestCancellation,
@@ -61,6 +72,11 @@ export default function ClientOrdersModal({
   const [cancelReason, setCancelReason] = useState('');
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [isSubmittingCancel, setIsSubmittingCancel] = useState(false);
+  const [showSoundPicker, setShowSoundPicker] = useState(false);
+  const [soundPref, setSoundPref] = useState<NotificationSoundId | 'auto'>(
+    () => getUserPreferredSound() || 'auto'
+  );
+  const activeEffectiveSound = soundPref === 'auto' ? storeDefaultSound : soundPref;
 
   const handleConfirmCancelRequest = async (order: SavedOrder) => {
     const trimmed = cancelReason.trim();
@@ -100,7 +116,7 @@ export default function ClientOrdersModal({
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
             className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[94%] sm:w-full max-w-2xl max-h-[88vh] bg-white rounded-[2rem] sm:rounded-[2.5rem] shadow-2xl z-[101] flex flex-col overflow-hidden"
           >
-            <div className="p-6 sm:p-8 border-b border-gray-100 flex items-center justify-between">
+            <div className="p-6 sm:p-8 border-b border-gray-100 flex items-center justify-between gap-3">
               <div>
                 <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.25em] text-pink-500">
                   <Sparkles size={12} />
@@ -110,14 +126,63 @@ export default function ClientOrdersModal({
                   Meus Pedidos &amp; Reservas
                 </h3>
               </div>
-              <button
-                onClick={onClose}
-                className="p-2 hover:bg-gray-100 rounded-full transition-colors"
-                aria-label="Fechar"
-              >
-                <X size={22} />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSoundPref(getUserPreferredSound() || 'auto');
+                    setShowSoundPicker((prev) => !prev);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-bold border transition-colors ${
+                    showSoundPicker
+                      ? 'bg-pink-500 text-white border-pink-500'
+                      : 'bg-gray-50 hover:bg-pink-50 text-gray-700 border-gray-200'
+                  }`}
+                  title="Alterar som de notificação"
+                >
+                  {activeEffectiveSound === 'silent' ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                  <span className="hidden sm:inline">
+                    Som: {getNotificationSoundLabel(activeEffectiveSound)}
+                  </span>
+                  <span className="sm:hidden">Som</span>
+                </button>
+                <button
+                  onClick={onClose}
+                  className="p-2 hover:bg-gray-100 rounded-full transition-colors"
+                  aria-label="Fechar"
+                >
+                  <X size={22} />
+                </button>
+              </div>
             </div>
+
+            {showSoundPicker && (
+              <div className="px-6 sm:px-8 py-4 bg-pink-50/50 border-b border-pink-100 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-gray-900 flex items-center gap-1.5">
+                    <Volume2 size={14} className="text-pink-500" />
+                    Escolher som das notificações
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowSoundPicker(false)}
+                    className="text-[11px] font-bold text-pink-600 hover:underline"
+                  >
+                    Fechar
+                  </button>
+                </div>
+                <NotificationSoundPicker
+                  compact
+                  allowAutoOption
+                  storeDefaultSound={storeDefaultSound}
+                  value={soundPref}
+                  onChange={(next) => {
+                    setSoundPref(next);
+                    setUserPreferredSound(next === 'auto' ? null : next);
+                  }}
+                />
+              </div>
+            )}
 
             <div className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-5">
               {orders.length === 0 ? (
@@ -246,6 +311,23 @@ export default function ClientOrdersModal({
                               Motivo: <strong>{order.cancellationReason}</strong>
                             </p>
                           )}
+                        </div>
+                      )}
+
+                      {order.adminNotice && (
+                        <div className="p-3.5 rounded-2xl bg-pink-50 border border-pink-200 text-pink-950 text-xs space-y-1">
+                          <div className="font-bold flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-pink-700">
+                              <MessageSquare size={14} className="shrink-0" />
+                              Aviso do Administrador
+                            </span>
+                            {order.adminNoticeAt && (
+                              <span className="text-[10px] font-medium text-pink-600">
+                                {new Date(order.adminNoticeAt).toLocaleString('pt-BR')}
+                              </span>
+                            )}
+                          </div>
+                          <p className="leading-relaxed font-medium">{order.adminNotice}</p>
                         </div>
                       )}
 

@@ -38,6 +38,9 @@ import {
   Store,
   Truck,
   Ban,
+  Volume2,
+  Send,
+  Megaphone,
 } from 'lucide-react';
 import {
   Product,
@@ -47,6 +50,7 @@ import {
   OrderStatus,
   UserProfile,
   HowItWorksStep,
+  NotificationSoundId,
 } from '../types';
 import {
   DEFAULT_STORE_SETTINGS,
@@ -55,6 +59,7 @@ import {
   seedInitialProducts,
   saveStoreSettings,
   updateOrderStatus,
+  sendOrderAdminNotice,
   deleteOrder,
   addReviewToFirestore,
   updateReviewInFirestore,
@@ -75,8 +80,14 @@ import {
   getGoogleDriveFallbackUrl,
 } from '../utils/image';
 import { sanitizePhoneDigits } from '../utils/security';
+import {
+  getNotificationSoundLabel,
+  getUserPreferredSound,
+  setUserPreferredSound,
+} from '../utils/notificationSound';
+import NotificationSoundPicker from './NotificationSoundPicker';
 
-export type AdminTab = 'overview' | 'products' | 'store' | 'orders' | 'reviews' | 'users';
+export type AdminTab = 'overview' | 'products' | 'store' | 'orders' | 'notifications' | 'reviews' | 'users';
 
 interface AdminDashboardModalProps {
   isOpen: boolean;
@@ -122,6 +133,7 @@ const TAB_TITLES: Record<AdminTab, string> = {
   products: 'Kits & Fotos',
   store: 'Editor do Site',
   orders: 'Pedidos & Reservas',
+  notifications: 'Som & Avisos',
   reviews: 'Depoimentos',
   users: 'Usuários & Permissões',
 };
@@ -168,6 +180,21 @@ export default function AdminDashboardModal({
   const [liveCheckErrors, setLiveCheckErrors] = useState<string[]>([]);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  const [storeSoundDraft, setStoreSoundDraft] = useState<NotificationSoundId>(
+    storeSettings.notificationSound || 'chime'
+  );
+  const [personalAdminSound, setPersonalAdminSound] = useState<NotificationSoundId | 'auto'>(
+    () => getUserPreferredSound() || 'auto'
+  );
+  const [announcementTitleDraft, setAnnouncementTitleDraft] = useState(
+    storeSettings.announcementTitle || 'Aviso Importante'
+  );
+  const [announcementMessageDraft, setAnnouncementMessageDraft] = useState(
+    storeSettings.announcementMessage || ''
+  );
+  const [noticeOrderId, setNoticeOrderId] = useState<string | null>(null);
+  const [orderNoticeDraft, setOrderNoticeDraft] = useState('');
+
   useEffect(() => {
     setSettingsForm({
       ...DEFAULT_STORE_SETTINGS,
@@ -178,6 +205,11 @@ export default function AdminDashboardModal({
           : DEFAULT_STORE_SETTINGS.howItWorksSteps,
     });
     setCategoriesText(storeSettings.categories.join(', '));
+    setStoreSoundDraft(storeSettings.notificationSound || 'chime');
+    if (storeSettings.announcementTitle) {
+      setAnnouncementTitleDraft(storeSettings.announcementTitle);
+    }
+    setAnnouncementMessageDraft(storeSettings.announcementMessage || '');
   }, [storeSettings]);
 
   useEffect(() => {
@@ -318,11 +350,95 @@ export default function AdminDashboardModal({
 
       await saveStoreSettings({
         ...settingsForm,
+        notificationSound: storeSoundDraft,
         categories: finalCategories,
       });
       showToast('success', 'Todas as alterações do site foram publicadas!');
     } catch {
       showToast('error', 'Erro ao salvar configurações. Publique as regras do Firestore no Firebase Console.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSaveStoreNotificationSound = async () => {
+    setIsSaving(true);
+    try {
+      await saveStoreSettings({
+        ...storeSettings,
+        ...settingsForm,
+        notificationSound: storeSoundDraft,
+      });
+      showToast(
+        'success',
+        `Som padrão atualizado para "${getNotificationSoundLabel(storeSoundDraft)}"!`
+      );
+    } catch {
+      showToast('error', 'Erro ao salvar som padrão. Verifique se as regras do Firestore estão atualizadas.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handlePublishAnnouncement = async (e: FormEvent) => {
+    e.preventDefault();
+    const cleanMsg = announcementMessageDraft.trim();
+    if (cleanMsg.length < 3) {
+      showToast('error', 'Digite uma mensagem para o aviso (mínimo 3 caracteres).');
+      return;
+    }
+    setIsSaving(true);
+    try {
+      await saveStoreSettings({
+        ...storeSettings,
+        ...settingsForm,
+        notificationSound: storeSoundDraft,
+        announcementTitle: announcementTitleDraft.trim() || 'Aviso da Boa Festa',
+        announcementMessage: cleanMsg,
+        announcementSentAt: new Date().toISOString(),
+      });
+      showToast('success', 'Aviso enviado! Os usuários receberão o alerta com som.');
+    } catch {
+      showToast('error', 'Erro ao enviar aviso. Verifique se as regras do Firestore foram publicadas.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleClearAnnouncement = async () => {
+    setIsSaving(true);
+    try {
+      await saveStoreSettings({
+        ...storeSettings,
+        ...settingsForm,
+        notificationSound: storeSoundDraft,
+        announcementTitle: '',
+        announcementMessage: '',
+        announcementSentAt: '',
+      });
+      setAnnouncementMessageDraft('');
+      showToast('success', 'Aviso removido da tela inicial.');
+    } catch {
+      showToast('error', 'Erro ao remover aviso.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSendOrderNotice = async (order: SavedOrder) => {
+    const cleanMsg = orderNoticeDraft.trim();
+    if (!cleanMsg) {
+      showToast('error', 'Digite a mensagem do aviso para o cliente.');
+      return;
+    }
+    setIsSaving(true);
+    try {
+      await sendOrderAdminNotice(order.id, cleanMsg);
+      setNoticeOrderId(null);
+      setOrderNoticeDraft('');
+      showToast('success', `Aviso enviado para ${order.customerName}!`);
+    } catch {
+      showToast('error', 'Erro ao enviar aviso para o pedido. Verifique as regras do Firestore.');
     } finally {
       setIsSaving(false);
     }
@@ -506,6 +622,7 @@ export default function AdminDashboardModal({
       alertCount: pendingApprovalCount + pendingCancelCount,
       icon: ShoppingBag,
     },
+    { id: 'notifications', label: 'Som & Avisos', icon: Volume2 },
     { id: 'reviews', label: 'Depoimentos', count: reviews.length, icon: MessageSquare },
     { id: 'users', label: 'Usuários', count: users.length, icon: Users },
   ];
@@ -927,6 +1044,14 @@ export default function AdminDashboardModal({
                         >
                           <span className="text-xs font-bold text-slate-900">Editar Textos, Capa &amp; Contato</span>
                           <Sliders size={15} className="text-pink-500" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('notifications')}
+                          className="w-full flex items-center justify-between p-3.5 rounded-xl bg-slate-50 hover:bg-pink-50 border border-slate-200/80 text-left transition-colors"
+                        >
+                          <span className="text-xs font-bold text-slate-900">Som das Notificações &amp; Avisos</span>
+                          <Volume2 size={15} className="text-pink-500" />
                         </button>
                         <button
                           type="button"
@@ -1445,6 +1570,166 @@ export default function AdminDashboardModal({
                         </div>
                       </>
                     )}
+                  </div>
+                )}
+
+                {/* NOTIFICATIONS & ANNOUNCEMENTS TAB */}
+                {activeTab === 'notifications' && (
+                  <div className="grid lg:grid-cols-2 gap-6">
+                    <div className="space-y-6">
+                      <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
+                        <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
+                          <div>
+                            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                              <Volume2 size={16} className="text-pink-500" />
+                              Som Padrão do Sistema (Loja &amp; Clientes)
+                            </h3>
+                            <p className="text-xs text-slate-500 mt-1">
+                              Define o som padrão tocado para todos os usuários quando recebem avisos, aceites ou cancelamentos (caso não tenham escolhido um som pessoal).
+                            </p>
+                          </div>
+                        </div>
+
+                        <NotificationSoundPicker
+                          value={storeSoundDraft}
+                          onChange={(next) => {
+                            if (next !== 'auto') setStoreSoundDraft(next);
+                          }}
+                        />
+
+                        <div className="pt-2 flex justify-end">
+                          <button
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() => void handleSaveStoreNotificationSound()}
+                            className="inline-flex items-center gap-2 bg-slate-900 hover:bg-pink-600 text-white px-5 py-2.5 rounded-xl text-xs font-bold transition-colors disabled:opacity-60"
+                          >
+                            <Save size={14} />
+                            {isSaving ? 'Salvando...' : 'Salvar Som Padrão'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
+                        <div className="pb-3 border-b border-slate-100">
+                          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                            <Bell size={16} className="text-pink-500" />
+                            Meu Som Neste Aparelho (Admin)
+                          </h3>
+                          <p className="text-xs text-slate-500 mt-1">
+                            Personalize o toque que você escuta neste dispositivo ao receber novos pedidos ou pedidos de cancelamento.
+                          </p>
+                        </div>
+
+                        <NotificationSoundPicker
+                          compact
+                          allowAutoOption
+                          storeDefaultSound={storeSoundDraft}
+                          value={personalAdminSound}
+                          onChange={(next) => {
+                            setPersonalAdminSound(next);
+                            setUserPreferredSound(next === 'auto' ? null : next);
+                            const label =
+                              next === 'auto'
+                                ? `Padrão da loja (${getNotificationSoundLabel(storeSoundDraft)})`
+                                : getNotificationSoundLabel(next);
+                            showToast('success', `Seu som neste aparelho: ${label}`);
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-6">
+                      <form
+                        onSubmit={(e) => void handlePublishAnnouncement(e)}
+                        className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4"
+                      >
+                        <div className="pb-3 border-b border-slate-100">
+                          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                            <Megaphone size={16} className="text-pink-500" />
+                            Enviar Aviso Geral aos Usuários
+                          </h3>
+                          <p className="text-xs text-slate-500 mt-1">
+                            Publica um aviso em destaque para todos os clientes no site e dispara imediatamente o som de notificação para quem estiver conectado.
+                          </p>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600 mb-1">
+                            Título do Aviso
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={100}
+                            value={announcementTitleDraft}
+                            onChange={(e) => setAnnouncementTitleDraft(e.target.value)}
+                            placeholder="Ex: Promoção relâmpago ou horário especial"
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600 mb-1">
+                            Mensagem do Aviso
+                          </label>
+                          <textarea
+                            rows={4}
+                            maxLength={500}
+                            value={announcementMessageDraft}
+                            onChange={(e) => setAnnouncementMessageDraft(e.target.value)}
+                            placeholder="Ex: Atenção clientes! Retiradas deste sábado até às 13h. Aproveite nossos kits disponíveis!"
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-pink-400 resize-none"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          {storeSettings.announcementMessage ? (
+                            <button
+                              type="button"
+                              disabled={isSaving}
+                              onClick={() => void handleClearAnnouncement()}
+                              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold transition-colors"
+                            >
+                              <Trash2 size={14} />
+                              Remover Aviso Ativo
+                            </button>
+                          ) : (
+                            <span />
+                          )}
+
+                          <button
+                            type="submit"
+                            disabled={isSaving}
+                            className="inline-flex items-center gap-2 bg-pink-500 hover:bg-pink-600 text-white px-5 py-2.5 rounded-xl text-xs font-bold transition-colors disabled:opacity-60"
+                          >
+                            <Send size={14} />
+                            {isSaving ? 'Enviando...' : 'Enviar Aviso com Som'}
+                          </button>
+                        </div>
+                      </form>
+
+                      {storeSettings.announcementMessage && (
+                        <div className="bg-pink-50 border border-pink-200 rounded-2xl p-5 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-black uppercase tracking-wider text-pink-600">
+                              Aviso Ativo no Site
+                            </span>
+                            {storeSettings.announcementSentAt && (
+                              <span className="text-[11px] text-pink-700">
+                                Enviado em{' '}
+                                {new Date(storeSettings.announcementSentAt).toLocaleString('pt-BR')}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-sm font-bold text-slate-900">
+                            {storeSettings.announcementTitle || 'Aviso da Boa Festa'}
+                          </p>
+                          <p className="text-xs text-slate-700 leading-relaxed">
+                            {storeSettings.announcementMessage}
+                          </p>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -2108,8 +2393,80 @@ export default function AdminDashboardModal({
                                 </p>
                               )}
 
-                              <div className="text-right font-bold text-sm text-slate-900 tabular-nums">
-                                Total: R$ {order.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              {order.adminNotice && (
+                                <div className="p-3 rounded-xl bg-pink-50 border border-pink-200 text-xs text-pink-950 space-y-0.5">
+                                  <div className="flex items-center justify-between gap-2 font-bold text-pink-700">
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <MessageSquare size={13} />
+                                      Aviso enviado ao cliente:
+                                    </span>
+                                    {order.adminNoticeAt && (
+                                      <span className="text-[10px] font-medium">
+                                        {new Date(order.adminNoticeAt).toLocaleString('pt-BR')}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p>{order.adminNotice}</p>
+                                </div>
+                              )}
+
+                              {noticeOrderId === order.id && (
+                                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                                  <label className="block text-xs font-bold text-slate-800">
+                                    Enviar aviso direto para {order.customerName} (dispara alerta sonoro):
+                                  </label>
+                                  <textarea
+                                    rows={2}
+                                    maxLength={500}
+                                    value={orderNoticeDraft}
+                                    onChange={(e) => setOrderNoticeDraft(e.target.value)}
+                                    placeholder="Ex: Seu kit já está separado! Pode retirar a partir das 14h."
+                                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none focus:border-pink-400 resize-none"
+                                  />
+                                  <div className="flex justify-end gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setNoticeOrderId(null);
+                                        setOrderNoticeDraft('');
+                                      }}
+                                      className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-200"
+                                    >
+                                      Cancelar
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isSaving}
+                                      onClick={() => void handleSendOrderNotice(order)}
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-pink-500 hover:bg-pink-600 text-white text-xs font-bold disabled:opacity-60"
+                                    >
+                                      <Send size={12} />
+                                      Enviar Aviso
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+
+                              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (noticeOrderId === order.id) {
+                                      setNoticeOrderId(null);
+                                      setOrderNoticeDraft('');
+                                    } else {
+                                      setNoticeOrderId(order.id);
+                                      setOrderNoticeDraft(order.adminNotice || '');
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1.5 text-xs font-bold text-pink-600 hover:text-pink-700 hover:bg-pink-50 px-3 py-1.5 rounded-xl border border-pink-200 transition-colors"
+                                >
+                                  <Send size={13} />
+                                  {order.adminNotice ? 'Atualizar Aviso ao Cliente' : 'Enviar Aviso ao Cliente'}
+                                </button>
+                                <div className="text-right font-bold text-sm text-slate-900 tabular-nums">
+                                  Total: R$ {order.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                </div>
                               </div>
                             </div>
                           );

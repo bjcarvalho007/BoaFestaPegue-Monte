@@ -61,7 +61,9 @@ import {
   AvailabilitySlot,
   PaymentMethod,
   FulfillmentType,
+  NotificationSoundId,
 } from '../types';
+import { isValidNotificationSound } from '../utils/notificationSound';
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   pix: 'Pix',
@@ -111,6 +113,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   footerDescription: 'Soluções criativas e elegantes para tornar sua festa inesquecível. Praticidade que encanta.',
   footerCopyright: '© 2024 TODOS OS DIREITOS RESERVADOS',
   categories: CATEGORIES,
+  notificationSound: 'chime',
 };
 
 const LOCAL_ORDERS_KEY = 'boa_festa_saved_orders_v1';
@@ -720,6 +723,15 @@ export async function saveStoreSettings(settings: StoreSettings): Promise<void> 
       desc: String(s.desc || '').slice(0, 300),
     }));
 
+  const safeNotificationSound: NotificationSoundId = isValidNotificationSound(settings.notificationSound)
+    ? settings.notificationSound
+    : 'chime';
+  const cleanAnnouncementTitle = (settings.announcementTitle || '').trim().slice(0, 100);
+  const cleanAnnouncementMessage = (settings.announcementMessage || '').trim().slice(0, 500);
+  const cleanAnnouncementSentAt = cleanAnnouncementMessage
+    ? (settings.announcementSentAt || new Date().toISOString()).trim().slice(0, 64)
+    : '';
+
   await setDoc(doc(db, 'settings', 'store'), {
     storeName: (settings.storeName || DEFAULT_STORE_SETTINGS.storeName).trim().slice(0, 100),
     storeSubtitle: (settings.storeSubtitle || '').trim().slice(0, 100),
@@ -746,6 +758,10 @@ export async function saveStoreSettings(settings: StoreSettings): Promise<void> 
     footerDescription: (settings.footerDescription || '').trim().slice(0, 300),
     footerCopyright: (settings.footerCopyright || '').trim().slice(0, 120),
     categories: safeCategories,
+    notificationSound: safeNotificationSound,
+    announcementTitle: cleanAnnouncementTitle,
+    announcementMessage: cleanAnnouncementMessage,
+    announcementSentAt: cleanAnnouncementSentAt,
   });
 }
 
@@ -1218,6 +1234,17 @@ export async function updateOrderStatus(order: SavedOrder, status: OrderStatus):
       });
     }
   }
+}
+
+export async function sendOrderAdminNotice(orderId: string, notice: string): Promise<void> {
+  const cleanNotice = notice.trim().slice(0, 500);
+  if (!cleanNotice) {
+    throw new Error('Digite a mensagem do aviso antes de enviar.');
+  }
+  await updateDoc(doc(db, 'orders', orderId), {
+    adminNotice: cleanNotice,
+    adminNoticeAt: new Date().toISOString(),
+  });
 }
 
 export async function deleteOrder(orderId: string, userId?: string): Promise<void> {

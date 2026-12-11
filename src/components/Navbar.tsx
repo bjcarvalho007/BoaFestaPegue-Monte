@@ -103,7 +103,7 @@ export default function Navbar({
           </span>
         </div>
 
-        <div className="flex items-center gap-2 md:gap-4 flex-1 justify-end">
+        <div className="flex items-center gap-1.5 sm:gap-2 md:gap-4 flex-1 justify-end">
           <div className="hidden xl:flex items-center bg-gray-50 rounded-full px-4 py-2.5 border border-gray-100 focus-within:border-pink-200 transition-all">
             <Search className="text-gray-400" size={16} />
             <input
@@ -114,15 +114,15 @@ export default function Navbar({
             />
           </div>
 
-          <div className="flex items-center gap-2 md:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-2 md:gap-3">
             <PWAInstallButton variant="navbar" />
 
             <button
-              className="xl:hidden p-2 text-gray-600 hover:bg-gray-100 rounded-full transition-colors"
+              className="xl:hidden p-1.5 sm:p-2 text-gray-600 hover:bg-gray-100 rounded-full transition-colors"
               onClick={() => setIsMobileSearchOpen((prev) => !prev)}
               aria-label="Buscar"
             >
-              <Search size={20} />
+              <Search size={18} />
             </button>
 
             {isAdmin && pendingOrdersCount > 0 && (
@@ -179,20 +179,21 @@ export default function Navbar({
                 <span className="hidden sm:inline">Entrar</span>
               </button>
             ) : (
-              <div className="relative">
+              <div className="relative shrink-0">
                 <button
                   onClick={() => setIsAccountMenuOpen((prev) => !prev)}
-                  className="flex items-center gap-2 bg-gray-50 hover:bg-gray-100 border border-gray-200 pl-1.5 pr-3 py-1.5 rounded-full transition-all"
+                  className="flex items-center gap-2 bg-gray-50 hover:bg-gray-100 border border-gray-200 p-0.5 sm:pl-1 sm:pr-3 sm:py-1 rounded-full transition-all shadow-sm"
+                  aria-label="Menu da conta"
                 >
                   {userProfile.photoURL ? (
                     <img
                       src={getImageUrl(userProfile.photoURL)}
                       alt={userProfile.displayName}
-                      className="w-7 h-7 rounded-full object-cover"
+                      className="w-9 h-9 rounded-full object-cover ring-2 ring-pink-200 shrink-0"
                       referrerPolicy="no-referrer"
                     />
                   ) : (
-                    <div className="w-7 h-7 rounded-full bg-pink-100 text-pink-600 flex items-center justify-center text-xs font-bold">
+                    <div className="w-9 h-9 rounded-full bg-pink-100 text-pink-600 flex items-center justify-center text-sm font-bold ring-2 ring-pink-200 shrink-0">
                       {userProfile.displayName.charAt(0).toUpperCase()}
                     </div>
                   )}
@@ -286,13 +287,13 @@ export default function Navbar({
             <motion.button
               whileTap={{ scale: 0.9 }}
               onClick={onCartClick}
-              className="relative p-3 bg-gray-900 text-white rounded-full hover:bg-black transition-all shadow-xl shadow-gray-200"
+              className="relative p-2 bg-gray-900 text-white rounded-full hover:bg-black transition-all shadow-md shrink-0"
               id="cart-button"
               aria-label="Abrir carrinho"
             >
-              <ShoppingCart size={20} />
+              <ShoppingCart size={15} />
               {cartCount > 0 && (
-                <span className="absolute -top-1 -right-1 bg-pink-500 text-white text-[9px] font-bold w-5 h-5 rounded-full flex items-center justify-center border-2 border-white animate-bounce">
+                <span className="absolute -top-1 -right-1 bg-pink-500 text-white text-[8px] font-bold min-w-[16px] h-4 px-0.5 rounded-full flex items-center justify-center border border-white tabular-nums">
                   {cartCount}
                 </span>
               )}

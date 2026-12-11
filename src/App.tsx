@@ -11,6 +11,7 @@ import ProductCard from './components/ProductCard';
 import Cart from './components/Cart';
 import Testimonials from './components/Testimonials';
 import FloatingWhatsApp from './components/FloatingWhatsApp';
+import FloatingCartButton from './components/FloatingCartButton';
 import ReviewForm from './components/ReviewForm';
 import ImageModal from './components/ImageModal';
 import AuthModal from './components/AuthModal';
@@ -29,9 +30,15 @@ import {
   OrderStatus,
   PaymentMethod,
   FulfillmentType,
+  NotificationSoundId,
 } from './types';
 import { getImageUrl, getGoogleDriveFallbackUrl } from './utils/image';
 import { sanitizeExternalUrl, sanitizeMailtoEmail } from './utils/security';
+import {
+  initNotificationAudioUnlock,
+  playNotificationSound,
+  resolveEffectiveNotificationSound,
+} from './utils/notificationSound';
 import { auth } from './firebase';
 import {
   DEFAULT_STORE_SETTINGS,
@@ -68,31 +75,11 @@ import {
   Bell,
   Tag,
   ShoppingCart,
+  Megaphone,
+  X,
 } from 'lucide-react';
 
-function playAdminOrderChime() {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    const notes = [659.25, 880];
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + idx * 0.14);
-      gain.gain.setValueAtTime(0.08, now + idx * 0.14);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.28);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + idx * 0.14);
-      osc.stop(now + idx * 0.14 + 0.3);
-    });
-  } catch {
-    // Ignore Web Audio blocks when page is not yet interacted with
-  }
-}
+const DISMISSED_ANNOUNCEMENT_KEY = 'boa_festa_dismissed_announcement_v1';
 
 export default function App() {
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
@@ -131,14 +118,31 @@ export default function App() {
   const [heroSlideIndex, setHeroSlideIndex] = useState(0);
   const [isHeroPaused, setIsHeroPaused] = useState(false);
   const [dismissedClientAlert, setDismissedClientAlert] = useState(false);
+  const [dismissedAnnouncementKey, setDismissedAnnouncementKey] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(DISMISSED_ANNOUNCEMENT_KEY);
+    } catch {
+      return null;
+    }
+  });
 
   const hasLoadedCartForUid = useRef<string | null>(null);
   const seenPendingOrderIdsRef = useRef<Set<string> | null>(null);
-  const seenClientOrderStatusesRef = useRef<Map<string, OrderStatus> | null>(null);
+  const seenClientOrderStateRef = useRef<
+    Map<string, { status: OrderStatus; adminNoticeAt?: string }> | null
+  >(null);
+  const storeNotificationSoundRef = useRef<NotificationSoundId | undefined>(
+    storeSettings.notificationSound
+  );
+  const seenAnnouncementAtRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    storeNotificationSoundRef.current = storeSettings.notificationSound;
+  }, [storeSettings.notificationSound]);
 
   const showToast = (msg: string) => {
     setAppToast(msg);
-    setTimeout(() => setAppToast(null), 3500);
+    setTimeout(() => setAppToast(null), 4000);
   };
 
   const reportPermissionDenied = (channel: string, detail?: string) => {
@@ -158,6 +162,7 @@ export default function App() {
   };
 
   useEffect(() => {
+    initNotificationAudioUnlock();
     void completeRedirectSignIn().catch(() => {
       showToast('Não foi possível concluir o login com Google. Tente novamente.');
     });
@@ -200,7 +205,29 @@ export default function App() {
     const unsubSettings = subscribeToStoreSettings(
       (settings) => {
         clearPermissionChannel('settings');
-        if (settings) setStoreSettings(settings);
+        if (settings) {
+          const incomingSentAt = settings.announcementSentAt || '';
+          const incomingMessage = settings.announcementMessage || '';
+          if (
+            seenAnnouncementAtRef.current !== null &&
+            incomingMessage &&
+            incomingSentAt &&
+            incomingSentAt !== seenAnnouncementAtRef.current
+          ) {
+            setDismissedAnnouncementKey(null);
+            try {
+              localStorage.removeItem(DISMISSED_ANNOUNCEMENT_KEY);
+            } catch {
+              // Ignore storage errors
+            }
+            playNotificationSound(resolveEffectiveNotificationSound(settings.notificationSound));
+            showToast(
+              `${settings.announcementTitle || 'Aviso Boa Festa'}: ${incomingMessage}`
+            );
+          }
+          seenAnnouncementAtRef.current = incomingSentAt;
+          setStoreSettings(settings);
+        }
       },
       (detail) => reportPermissionDenied('settings', detail)
     );
@@ -231,7 +258,7 @@ export default function App() {
 
   useEffect(() => {
     if (!authReady || !uid) {
-      seenClientOrderStatusesRef.current = null;
+      seenClientOrderStateRef.current = null;
       return;
     }
 
@@ -239,33 +266,57 @@ export default function App() {
       uid,
       (orders) => {
         clearPermissionChannel('userOrders');
-        const nextMap = new Map<string, OrderStatus>();
+        const nextMap = new Map<string, { status: OrderStatus; adminNoticeAt?: string }>();
         let newlyAccepted = false;
         let newlyRejected = false;
         let newlyCancelled = false;
+        let newlyCompleted = false;
+        let newAdminNoticeText: string | null = null;
 
         for (const order of orders) {
-          nextMap.set(order.id, order.status);
-          const prevStatus = seenClientOrderStatusesRef.current?.get(order.id);
-          if (seenClientOrderStatusesRef.current !== null && prevStatus && prevStatus !== order.status) {
-            if (order.status === 'confirmed') newlyAccepted = true;
-            if (order.status === 'rejected') newlyRejected = true;
-            if (order.status === 'cancelled') newlyCancelled = true;
+          nextMap.set(order.id, {
+            status: order.status,
+            adminNoticeAt: order.adminNoticeAt,
+          });
+          const prev = seenClientOrderStateRef.current?.get(order.id);
+          if (seenClientOrderStateRef.current !== null && prev) {
+            if (prev.status !== order.status) {
+              if (order.status === 'confirmed') newlyAccepted = true;
+              if (order.status === 'rejected') newlyRejected = true;
+              if (order.status === 'cancelled') newlyCancelled = true;
+              if (order.status === 'completed') newlyCompleted = true;
+            }
+            if (
+              order.adminNotice &&
+              order.adminNoticeAt &&
+              order.adminNoticeAt !== prev.adminNoticeAt
+            ) {
+              newAdminNoticeText = order.adminNotice;
+            }
           }
         }
 
+        const soundToPlay = resolveEffectiveNotificationSound(storeNotificationSoundRef.current);
+
         if (newlyAccepted) {
           setDismissedClientAlert(false);
-          playAdminOrderChime();
+          playNotificationSound(soundToPlay);
           showToast('Boa notícia! Seu pedido foi ACEITO!');
         } else if (newlyCancelled) {
-          playAdminOrderChime();
+          playNotificationSound(soundToPlay);
           showToast('Cancelamento aprovado: pedido cancelado.');
         } else if (newlyRejected) {
+          playNotificationSound(soundToPlay);
           showToast('Atualização: um pedido ficou indisponível neste horário.');
+        } else if (newlyCompleted) {
+          playNotificationSound(soundToPlay);
+          showToast('Seu pedido foi concluído! Obrigado por celebrar com a Boa Festa.');
+        } else if (newAdminNoticeText) {
+          playNotificationSound(soundToPlay);
+          showToast(`Aviso no seu pedido: ${newAdminNoticeText}`);
         }
 
-        seenClientOrderStatusesRef.current = nextMap;
+        seenClientOrderStateRef.current = nextMap;
         setUserOrders(orders);
       },
       (detail) => reportPermissionDenied('userOrders', detail)
@@ -319,11 +370,14 @@ export default function App() {
               }
             }
           });
+          const soundToPlay = resolveEffectiveNotificationSound(
+            storeNotificationSoundRef.current
+          );
           if (hasNewCancelRequest) {
-            playAdminOrderChime();
+            playNotificationSound(soundToPlay);
             showToast('Solicitação de cancelamento recebida! Verifique no Painel Admin.');
           } else if (hasNewOrder) {
-            playAdminOrderChime();
+            playNotificationSound(soundToPlay);
             showToast('Novo pedido recebido! Verifique e aceite no Painel Admin.');
           }
         }
@@ -650,6 +704,38 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {storeSettings.announcementMessage &&
+        dismissedAnnouncementKey !==
+          (storeSettings.announcementSentAt || storeSettings.announcementMessage) && (
+          <div className="bg-pink-600 text-white px-4 py-3 text-xs flex flex-wrap items-center justify-center gap-3 shadow-sm">
+            <span className="inline-flex items-center gap-2 font-semibold text-center">
+              <Megaphone size={15} className="shrink-0" />
+              <strong className="uppercase tracking-wide">
+                {storeSettings.announcementTitle || 'Aviso'}:
+              </strong>
+              <span>{storeSettings.announcementMessage}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const key =
+                  storeSettings.announcementSentAt || storeSettings.announcementMessage || '';
+                setDismissedAnnouncementKey(key);
+                try {
+                  localStorage.setItem(DISMISSED_ANNOUNCEMENT_KEY, key);
+                } catch {
+                  // Ignore storage quota errors
+                }
+              }}
+              className="inline-flex items-center gap-1 bg-white/15 hover:bg-white/25 px-2.5 py-1 rounded-lg font-bold transition-colors"
+              aria-label="Fechar aviso"
+            >
+              <X size={13} />
+              Fechar
+            </button>
+          </div>
+        )}
 
       {isAdmin && adminActionCount > 0 && !isAdminModalOpen && (
         <div className="bg-pink-50 border-b border-pink-200 px-4 py-3 text-xs text-pink-950 flex flex-wrap items-center justify-center gap-3">
@@ -1144,6 +1230,19 @@ export default function App() {
 
       <FloatingWhatsApp whatsappNumber={storeSettings.whatsappNumber} />
 
+      <FloatingCartButton
+        cartCount={cartItems.reduce((acc, item) => acc + item.quantity, 0)}
+        cartTotal={cartItems.reduce((acc, item) => acc + item.price * item.quantity, 0)}
+        isHidden={
+          isCartOpen ||
+          isAdminModalOpen ||
+          isOrdersModalOpen ||
+          isProfileModalOpen ||
+          isAuthModalOpen
+        }
+        onClick={() => setIsCartOpen(true)}
+      />
+
       <ReviewForm
         isOpen={isReviewModalOpen}
         onClose={() => setIsReviewModalOpen(false)}
@@ -1173,6 +1272,7 @@ export default function App() {
         isOpen={isProfileModalOpen}
         onClose={() => setIsProfileModalOpen(false)}
         userProfile={userProfile}
+        storeDefaultSound={storeSettings.notificationSound}
         onProfileUpdated={(updated) => {
           setUserProfile(updated);
           showToast('Perfil atualizado!');
@@ -1191,6 +1291,7 @@ export default function App() {
         onClose={() => setIsOrdersModalOpen(false)}
         orders={userOrders}
         storeLocation={storeSettings.location}
+        storeDefaultSound={storeSettings.notificationSound}
         onReorder={handleReorder}
         onDeleteOrder={(id) => void handleDeleteUserOrder(id)}
         onRequestCancellation={handleRequestCancellation}

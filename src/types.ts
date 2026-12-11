@@ -36,6 +36,8 @@ export interface HowItWorksStep {
   desc: string;
 }
 
+export type NotificationSoundId = 'chime' | 'party' | 'crystal' | 'pop' | 'bell' | 'silent';
+
 export interface StoreSettings {
   storeName: string;
   storeSubtitle: string;
@@ -62,6 +64,10 @@ export interface StoreSettings {
   footerDescription?: string;
   footerCopyright?: string;
   categories: string[];
+  notificationSound?: NotificationSoundId;
+  announcementTitle?: string;
+  announcementMessage?: string;
+  announcementSentAt?: string;
 }
 
 export type OrderStatus =
@@ -93,6 +99,8 @@ export interface SavedOrder {
   eventTime?: string;
   eventEndTime?: string;
   notes?: string;
+  adminNotice?: string;
+  adminNoticeAt?: string;
   cancellationReason?: string;
   cancellationRequestedAt?: string;
   status: OrderStatus;

@@ -65,7 +65,11 @@
         "instagramUrl": { "type": "string", "maxLength": 500 },
         "footerDescription": { "type": "string", "maxLength": 300 },
         "footerCopyright": { "type": "string", "maxLength": 120 },
-        "categories": { "type": "array" }
+        "categories": { "type": "array" },
+        "notificationSound": { "type": "string", "enum": ["chime", "party", "crystal", "pop", "bell", "silent"] },
+        "announcementTitle": { "type": "string", "maxLength": 100 },
+        "announcementMessage": { "type": "string", "maxLength": 500 },
+        "announcementSentAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["storeName", "location", "whatsappNumber", "contactEmail"]
     },
@@ -88,6 +92,8 @@
         "eventTime": { "type": "string", "maxLength": 20 },
         "eventEndTime": { "type": "string", "maxLength": 20 },
         "notes": { "type": "string", "maxLength": 500 },
+        "adminNotice": { "type": "string", "maxLength": 500 },
+        "adminNoticeAt": { "type": "string", "maxLength": 64 },
         "cancellationReason": { "type": "string", "maxLength": 500 },
         "cancellationRequestedAt": { "type": "string", "maxLength": 64 },
         "status": { "type": "string", "enum": ["saved", "sent_whatsapp", "confirmed", "completed", "rejected", "cancel_requested", "cancelled"] },

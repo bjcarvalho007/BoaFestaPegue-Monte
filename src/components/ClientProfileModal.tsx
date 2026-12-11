@@ -20,10 +20,17 @@ import {
   Upload,
   ShieldCheck,
   History,
+  Volume2,
 } from 'lucide-react';
 import { auth } from '../firebase';
-import { UserProfile } from '../types';
+import { NotificationSoundId, UserProfile } from '../types';
 import { getImageUrl } from '../utils/image';
+import {
+  getUserPreferredSound,
+  setUserPreferredSound,
+  getNotificationSoundLabel,
+} from '../utils/notificationSound';
+import NotificationSoundPicker from './NotificationSoundPicker';
 import {
   updateCurrentUserProfileData,
   changeCurrentUserPassword,
@@ -37,17 +44,19 @@ interface ClientProfileModalProps {
   isOpen: boolean;
   onClose: () => void;
   userProfile: UserProfile | null;
+  storeDefaultSound?: NotificationSoundId;
   onProfileUpdated: (profile: UserProfile) => void;
   onAccountDeleted: () => void;
   onOpenOrders: () => void;
 }
 
-type ProfileTab = 'profile' | 'security' | 'danger';
+type ProfileTab = 'profile' | 'notifications' | 'security' | 'danger';
 
 export default function ClientProfileModal({
   isOpen,
   onClose,
   userProfile,
+  storeDefaultSound = 'chime',
   onProfileUpdated,
   onAccountDeleted,
   onOpenOrders,
@@ -57,6 +66,9 @@ export default function ClientProfileModal({
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
   const [photoURL, setPhotoURL] = useState('');
+  const [soundPref, setSoundPref] = useState<NotificationSoundId | 'auto'>(
+    () => getUserPreferredSound() || 'auto'
+  );
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -80,6 +92,9 @@ export default function ClientProfileModal({
       setPhone(userProfile.phone || '');
       setAddress(userProfile.address || '');
       setPhotoURL(userProfile.photoURL || '');
+    }
+    if (isOpen) {
+      setSoundPref(getUserPreferredSound() || 'auto');
     }
   }, [userProfile, isOpen]);
 
@@ -246,6 +261,7 @@ export default function ClientProfileModal({
             <div className="px-6 py-3 bg-gray-50 border-b border-gray-100 flex gap-2 overflow-x-auto no-scrollbar">
               {[
                 { id: 'profile', label: 'Meus Dados', icon: UserIcon },
+                { id: 'notifications', label: 'Som & Avisos', icon: Volume2 },
                 { id: 'security', label: 'Senha & Login', icon: KeyRound },
                 { id: 'danger', label: 'Excluir Conta', icon: Trash2 },
               ].map((tab) => {
@@ -417,6 +433,35 @@ export default function ClientProfileModal({
                     {isLoading ? 'Salvando...' : 'Salvar Perfil'}
                   </button>
                 </form>
+              )}
+
+              {activeTab === 'notifications' && (
+                <div className="space-y-4">
+                  <div className="p-4 rounded-2xl bg-pink-50/70 border border-pink-100 space-y-1">
+                    <p className="text-xs font-bold text-gray-900 flex items-center gap-2">
+                      <Volume2 size={15} className="text-pink-500" />
+                      Som das Notificações
+                    </p>
+                    <p className="text-[11px] text-gray-600 leading-relaxed">
+                      Escolha qual toque você quer ouvir sempre que chegar um aviso do administrador, confirmação de pedido, atualização ou cancelamento.
+                    </p>
+                  </div>
+
+                  <NotificationSoundPicker
+                    value={soundPref}
+                    allowAutoOption
+                    storeDefaultSound={storeDefaultSound}
+                    onChange={(next) => {
+                      setSoundPref(next);
+                      setUserPreferredSound(next === 'auto' ? null : next);
+                      const label =
+                        next === 'auto'
+                          ? `Padrão da loja (${getNotificationSoundLabel(storeDefaultSound)})`
+                          : getNotificationSoundLabel(next);
+                      showFeedback('success', `Som de notificação atualizado: ${label}`);
+                    }}
+                  />
+                </div>
               )}
 
               {activeTab === 'security' && (

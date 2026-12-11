@@ -76,7 +76,8 @@ service cloud.firestore {
           'heroStatsNumber', 'heroStatsTitle', 'heroStatsSubtitle',
           'catalogTitle', 'catalogSubtitle', 'howItWorksTitle', 'howItWorksSubtitle',
           'howItWorksSteps', 'location', 'whatsappNumber', 'contactEmail',
-          'instagramUrl', 'footerDescription', 'footerCopyright', 'categories'
+          'instagramUrl', 'footerDescription', 'footerCopyright', 'categories',
+          'notificationSound', 'announcementTitle', 'announcementMessage', 'announcementSentAt'
         ]) &&
         data.storeName is string && data.storeName.size() <= 100 &&
         data.location is string && data.location.size() <= 120 &&
@@ -86,7 +87,11 @@ service cloud.firestore {
         (!('heroImages' in data) || (data.heroImages is list && data.heroImages.size() <= 30)) &&
         (!('heroDriveFolderUrl' in data) || (data.heroDriveFolderUrl is string && data.heroDriveFolderUrl.size() <= 500)) &&
         (!('howItWorksSteps' in data) || (data.howItWorksSteps is list && data.howItWorksSteps.size() <= 8)) &&
-        (!('categories' in data) || (data.categories is list && data.categories.size() <= 20));
+        (!('categories' in data) || (data.categories is list && data.categories.size() <= 20)) &&
+        (!('notificationSound' in data) || (data.notificationSound is string && data.notificationSound in ['chime', 'party', 'crystal', 'pop', 'bell', 'silent'])) &&
+        (!('announcementTitle' in data) || (data.announcementTitle is string && data.announcementTitle.size() <= 100)) &&
+        (!('announcementMessage' in data) || (data.announcementMessage is string && data.announcementMessage.size() <= 500)) &&
+        (!('announcementSentAt' in data) || (data.announcementSentAt is string && data.announcementSentAt.size() <= 64));
     }
 
     function isValidOrder(data) {
@@ -95,6 +100,7 @@ service cloud.firestore {
           'userId', 'customerName', 'customerEmail', 'customerPhone', 'notifyOnAccept',
           'paymentMethod', 'fulfillmentType', 'deliveryAddress',
           'items', 'total', 'eventDate', 'eventTime', 'eventEndTime', 'notes',
+          'adminNotice', 'adminNoticeAt',
           'cancellationReason', 'cancellationRequestedAt', 'status', 'createdAt'
         ]) &&
         data.userId is string && data.userId.size() <= 128 &&
@@ -111,6 +117,8 @@ service cloud.firestore {
         (!('eventTime' in data) || (data.eventTime is string && data.eventTime.size() <= 20)) &&
         (!('eventEndTime' in data) || (data.eventEndTime is string && data.eventEndTime.size() <= 20)) &&
         (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('adminNotice' in data) || (data.adminNotice is string && data.adminNotice.size() <= 500)) &&
+        (!('adminNoticeAt' in data) || (data.adminNoticeAt is string && data.adminNoticeAt.size() <= 64)) &&
         (!('cancellationReason' in data) || (data.cancellationReason is string && data.cancellationReason.size() <= 500)) &&
         (!('cancellationRequestedAt' in data) || (data.cancellationRequestedAt is string && data.cancellationRequestedAt.size() <= 64)) &&
         data.status in ['saved', 'sent_whatsapp', 'confirmed', 'completed', 'rejected', 'cancel_requested', 'cancelled'] &&
