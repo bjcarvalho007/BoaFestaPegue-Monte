@@ -226,3 +226,80 @@ export function playNotificationSound(
     // Ignore Web Audio errors gracefully
   }
 }
+
+export type DeviceNotificationStatus = 'granted' | 'default' | 'denied' | 'unsupported';
+
+export function getDeviceNotificationPermission(): DeviceNotificationStatus {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported';
+  }
+  return Notification.permission;
+}
+
+export async function requestDeviceNotificationPermission(): Promise<DeviceNotificationStatus> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported';
+  }
+  if (Notification.permission === 'granted' || Notification.permission === 'denied') {
+    return Notification.permission;
+  }
+  try {
+    const result = await Notification.requestPermission();
+    return result;
+  } catch {
+    return getDeviceNotificationPermission();
+  }
+}
+
+export async function showDeviceNotification(
+  title: string,
+  options: {
+    body: string;
+    tag?: string;
+    vibrate?: number[];
+  }
+): Promise<boolean> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return false;
+  }
+  if (Notification.permission !== 'granted') {
+    return false;
+  }
+
+  const notifOptions: NotificationOptions & { vibrate?: number[]; renotify?: boolean } = {
+    body: options.body,
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
+    tag: options.tag || `boa-festa-${Date.now()}`,
+    renotify: true,
+    vibrate: options.vibrate || [120, 60, 150],
+  };
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const registration = await navigator.serviceWorker.getRegistration();
+      if (registration && typeof registration.showNotification === 'function') {
+        await registration.showNotification(title, notifOptions);
+        return true;
+      }
+    }
+  } catch {
+    // Fall back to window Notification constructor when Service Worker is unavailable
+  }
+
+  try {
+    const notif = new Notification(title, notifOptions);
+    notif.onclick = () => {
+      try {
+        window.focus();
+      } catch {
+        // Ignore focus errors
+      }
+      notif.close();
+    };
+    return true;
+  } catch {
+    return false;
+  }
+}
+

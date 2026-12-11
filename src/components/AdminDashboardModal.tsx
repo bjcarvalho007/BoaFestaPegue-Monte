@@ -86,6 +86,7 @@ import {
   setUserPreferredSound,
 } from '../utils/notificationSound';
 import NotificationSoundPicker from './NotificationSoundPicker';
+import DeviceNotificationToggle from './DeviceNotificationToggle';
 
 export type AdminTab = 'overview' | 'products' | 'store' | 'orders' | 'notifications' | 'reviews' | 'users';
 
@@ -1577,6 +1578,8 @@ export default function AdminDashboardModal({
                 {activeTab === 'notifications' && (
                   <div className="grid lg:grid-cols-2 gap-6">
                     <div className="space-y-6">
+                      <DeviceNotificationToggle storeDefaultSound={storeSoundDraft} />
+
                       <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
                         <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
                           <div>

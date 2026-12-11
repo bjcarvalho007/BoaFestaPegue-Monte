@@ -31,6 +31,7 @@ import {
   getNotificationSoundLabel,
 } from '../utils/notificationSound';
 import NotificationSoundPicker from './NotificationSoundPicker';
+import DeviceNotificationToggle from './DeviceNotificationToggle';
 import {
   updateCurrentUserProfileData,
   changeCurrentUserPassword,
@@ -92,11 +93,14 @@ export default function ClientProfileModal({
       setPhone(userProfile.phone || '');
       setAddress(userProfile.address || '');
       setPhotoURL(userProfile.photoURL || '');
+      if (userProfile.role !== 'admin' && activeTab === 'notifications') {
+        setActiveTab('profile');
+      }
     }
     if (isOpen) {
       setSoundPref(getUserPreferredSound() || 'auto');
     }
-  }, [userProfile, isOpen]);
+  }, [userProfile, isOpen, activeTab]);
 
   const showFeedback = (type: 'success' | 'error', text: string) => {
     setFeedback({ type, text });
@@ -261,7 +265,9 @@ export default function ClientProfileModal({
             <div className="px-6 py-3 bg-gray-50 border-b border-gray-100 flex gap-2 overflow-x-auto no-scrollbar">
               {[
                 { id: 'profile', label: 'Meus Dados', icon: UserIcon },
-                { id: 'notifications', label: 'Som & Avisos', icon: Volume2 },
+                ...(userProfile.role === 'admin'
+                  ? [{ id: 'notifications', label: 'Som & Avisos', icon: Volume2 }]
+                  : []),
                 { id: 'security', label: 'Senha & Login', icon: KeyRound },
                 { id: 'danger', label: 'Excluir Conta', icon: Trash2 },
               ].map((tab) => {
@@ -435,8 +441,10 @@ export default function ClientProfileModal({
                 </form>
               )}
 
-              {activeTab === 'notifications' && (
+              {activeTab === 'notifications' && userProfile.role === 'admin' && (
                 <div className="space-y-4">
+                  <DeviceNotificationToggle storeDefaultSound={storeDefaultSound} />
+
                   <div className="p-4 rounded-2xl bg-pink-50/70 border border-pink-100 space-y-1">
                     <p className="text-xs font-bold text-gray-900 flex items-center gap-2">
                       <Volume2 size={15} className="text-pink-500" />

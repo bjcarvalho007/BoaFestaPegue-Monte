@@ -33,6 +33,10 @@ import {
 } from '../types';
 import { getImageUrl } from '../utils/image';
 import {
+  getDeviceNotificationPermission,
+  requestDeviceNotificationPermission,
+} from '../utils/notificationSound';
+import {
   getReservedQuantityForSlot,
   getOccupiedRangesForProductOnDate,
   formatEventTimeRange,
@@ -682,12 +686,18 @@ export default function Cart({
                         <input
                           type="checkbox"
                           checked={notifyOnAccept}
-                          onChange={(e) => setNotifyOnAccept(e.target.checked)}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setNotifyOnAccept(checked);
+                            if (checked && getDeviceNotificationPermission() === 'default') {
+                              void requestDeviceNotificationPermission();
+                            }
+                          }}
                           className="mt-0.5 accent-pink-500 rounded"
                         />
                         <span className="leading-snug flex items-center gap-1">
                           <Bell size={11} className="text-pink-500 shrink-0" />
-                          Avise-me pelo site e WhatsApp assim que o pedido for aceito
+                          Avise-me nas notificações do celular e WhatsApp quando for aceito
                         </span>
                       </label>
                     </div>

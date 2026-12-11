@@ -38,6 +38,10 @@ import {
   initNotificationAudioUnlock,
   playNotificationSound,
   resolveEffectiveNotificationSound,
+  getDeviceNotificationPermission,
+  requestDeviceNotificationPermission,
+  showDeviceNotification,
+  DeviceNotificationStatus,
 } from './utils/notificationSound';
 import { auth } from './firebase';
 import {
@@ -76,10 +80,12 @@ import {
   Tag,
   ShoppingCart,
   Megaphone,
+  BellRing,
   X,
 } from 'lucide-react';
 
 const DISMISSED_ANNOUNCEMENT_KEY = 'boa_festa_dismissed_announcement_v1';
+const DISMISSED_PUSH_PROMPT_KEY = 'boa_festa_dismissed_push_prompt_v1';
 
 export default function App() {
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
@@ -125,6 +131,16 @@ export default function App() {
       return null;
     }
   });
+  const [devicePushStatus, setDevicePushStatus] = useState<DeviceNotificationStatus>(() =>
+    getDeviceNotificationPermission()
+  );
+  const [dismissedPushPrompt, setDismissedPushPrompt] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(DISMISSED_PUSH_PROMPT_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const hasLoadedCartForUid = useRef<string | null>(null);
   const seenPendingOrderIdsRef = useRef<Set<string> | null>(null);
@@ -135,10 +151,15 @@ export default function App() {
     storeSettings.notificationSound
   );
   const seenAnnouncementAtRef = useRef<string | null>(null);
+  const isAdminRef = useRef<boolean>(false);
 
   useEffect(() => {
     storeNotificationSoundRef.current = storeSettings.notificationSound;
   }, [storeSettings.notificationSound]);
+
+  useEffect(() => {
+    isAdminRef.current = userProfile?.role === 'admin';
+  }, [userProfile?.role]);
 
   const showToast = (msg: string) => {
     setAppToast(msg);
@@ -220,10 +241,16 @@ export default function App() {
             } catch {
               // Ignore storage errors
             }
-            playNotificationSound(resolveEffectiveNotificationSound(settings.notificationSound));
-            showToast(
-              `${settings.announcementTitle || 'Aviso Boa Festa'}: ${incomingMessage}`
-            );
+            const soundToPlay = isAdminRef.current
+              ? resolveEffectiveNotificationSound(settings.notificationSound)
+              : settings.notificationSound || 'chime';
+            playNotificationSound(soundToPlay);
+            const announcementHeadline = settings.announcementTitle || 'Aviso Boa Festa';
+            void showDeviceNotification(announcementHeadline, {
+              body: incomingMessage,
+              tag: `boa-festa-aviso-${incomingSentAt}`,
+            });
+            showToast(`${announcementHeadline}: ${incomingMessage}`);
           }
           seenAnnouncementAtRef.current = incomingSentAt;
           setStoreSettings(settings);
@@ -296,23 +323,69 @@ export default function App() {
           }
         }
 
-        const soundToPlay = resolveEffectiveNotificationSound(storeNotificationSoundRef.current);
+        const soundToPlay = isAdminRef.current
+          ? resolveEffectiveNotificationSound(storeNotificationSoundRef.current)
+          : storeNotificationSoundRef.current || 'chime';
+        let playedSound = false;
 
         if (newlyAccepted) {
           setDismissedClientAlert(false);
           playNotificationSound(soundToPlay);
+          playedSound = true;
+          void showDeviceNotification('Pedido Aceito! · Boa Festa', {
+            body: 'Boa notícia! Sua reserva foi aceita pelo administrador.',
+            tag: 'boa-festa-order-confirmed',
+          });
           showToast('Boa notícia! Seu pedido foi ACEITO!');
-        } else if (newlyCancelled) {
-          playNotificationSound(soundToPlay);
-          showToast('Cancelamento aprovado: pedido cancelado.');
-        } else if (newlyRejected) {
-          playNotificationSound(soundToPlay);
-          showToast('Atualização: um pedido ficou indisponível neste horário.');
-        } else if (newlyCompleted) {
-          playNotificationSound(soundToPlay);
-          showToast('Seu pedido foi concluído! Obrigado por celebrar com a Boa Festa.');
-        } else if (newAdminNoticeText) {
-          playNotificationSound(soundToPlay);
+        }
+        if (newlyCancelled) {
+          if (!playedSound) {
+            playNotificationSound(soundToPlay);
+            playedSound = true;
+          }
+          void showDeviceNotification('Pedido Cancelado · Boa Festa', {
+            body: 'Seu pedido de cancelamento foi aprovado pelo administrador.',
+            tag: 'boa-festa-order-cancelled',
+          });
+          if (!newlyAccepted) {
+            showToast('Cancelamento aprovado: pedido cancelado.');
+          }
+        }
+        if (newlyRejected) {
+          if (!playedSound) {
+            playNotificationSound(soundToPlay);
+            playedSound = true;
+          }
+          void showDeviceNotification('Horário Indisponível · Boa Festa', {
+            body: 'Um dos seus pedidos ficou indisponível neste horário. Confira os detalhes.',
+            tag: 'boa-festa-order-rejected',
+          });
+          if (!newlyAccepted && !newlyCancelled) {
+            showToast('Atualização: um pedido ficou indisponível neste horário.');
+          }
+        }
+        if (newlyCompleted) {
+          if (!playedSound) {
+            playNotificationSound(soundToPlay);
+            playedSound = true;
+          }
+          void showDeviceNotification('Pedido Concluído · Boa Festa', {
+            body: 'Seu pedido foi marcado como concluído. Obrigado por escolher a Boa Festa!',
+            tag: 'boa-festa-order-completed',
+          });
+          if (!newlyAccepted && !newlyCancelled && !newlyRejected) {
+            showToast('Seu pedido foi concluído! Obrigado por celebrar com a Boa Festa.');
+          }
+        }
+        if (newAdminNoticeText) {
+          if (!playedSound) {
+            playNotificationSound(soundToPlay);
+            playedSound = true;
+          }
+          void showDeviceNotification('Novo Aviso sobre seu Pedido · Boa Festa', {
+            body: newAdminNoticeText,
+            tag: 'boa-festa-order-notice',
+          });
           showToast(`Aviso no seu pedido: ${newAdminNoticeText}`);
         }
 
@@ -375,9 +448,17 @@ export default function App() {
           );
           if (hasNewCancelRequest) {
             playNotificationSound(soundToPlay);
+            void showDeviceNotification('Solicitação de Cancelamento · Boa Festa', {
+              body: 'Um cliente solicitou o cancelamento de um pedido. Toque para revisar.',
+              tag: 'boa-festa-admin-cancel',
+            });
             showToast('Solicitação de cancelamento recebida! Verifique no Painel Admin.');
           } else if (hasNewOrder) {
             playNotificationSound(soundToPlay);
+            void showDeviceNotification('Novo Pedido Recebido! · Boa Festa', {
+              body: 'Um cliente enviou um novo pedido para verificação e aceite.',
+              tag: 'boa-festa-admin-new-order',
+            });
             showToast('Novo pedido recebido! Verifique e aceite no Painel Admin.');
           }
         }
@@ -736,6 +817,54 @@ export default function App() {
             </button>
           </div>
         )}
+
+      {userProfile && devicePushStatus === 'default' && !dismissedPushPrompt && (
+        <div className="bg-slate-900 text-white px-4 py-2.5 text-xs flex flex-wrap items-center justify-center gap-3">
+          <span className="inline-flex items-center gap-2 font-medium text-center">
+            <BellRing size={14} className="text-pink-400 shrink-0" />
+            Receba avisos direto nas notificações do seu celular sobre pedidos e alterações.
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                void requestDeviceNotificationPermission().then((next) => {
+                  setDevicePushStatus(next);
+                  if (next === 'granted') {
+                    playNotificationSound(
+                      isAdmin
+                        ? resolveEffectiveNotificationSound(storeSettings.notificationSound)
+                        : storeSettings.notificationSound || 'chime'
+                    );
+                    void showDeviceNotification('Notificações Ativadas · Boa Festa', {
+                      body: 'Agora você verá aceites, cancelamentos e avisos na hora no seu aparelho!',
+                      tag: 'boa-festa-welcome',
+                    });
+                    showToast('Notificações no celular ativadas!');
+                  }
+                });
+              }}
+              className="bg-pink-500 hover:bg-pink-600 text-white px-3.5 py-1.5 rounded-lg font-bold transition-colors"
+            >
+              Ativar Notificações
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDismissedPushPrompt(true);
+                try {
+                  localStorage.setItem(DISMISSED_PUSH_PROMPT_KEY, '1');
+                } catch {
+                  // Ignore storage errors
+                }
+              }}
+              className="text-slate-300 hover:text-white font-semibold underline"
+            >
+              Agora não
+            </button>
+          </div>
+        </div>
+      )}
 
       {isAdmin && adminActionCount > 0 && !isAdminModalOpen && (
         <div className="bg-pink-50 border-b border-pink-200 px-4 py-3 text-xs text-pink-950 flex flex-wrap items-center justify-center gap-3">
@@ -1291,7 +1420,6 @@ export default function App() {
         onClose={() => setIsOrdersModalOpen(false)}
         orders={userOrders}
         storeLocation={storeSettings.location}
-        storeDefaultSound={storeSettings.notificationSound}
         onReorder={handleReorder}
         onDeleteOrder={(id) => void handleDeleteUserOrder(id)}
         onRequestCancellation={handleRequestCancellation}
