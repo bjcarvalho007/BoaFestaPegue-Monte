@@ -334,11 +334,13 @@ export default function AdminDashboardModal({
       const feedback =
         status === 'confirmed'
           ? 'Pedido aceito e horário reservado!'
-          : status === 'cancelled'
-            ? 'Cancelamento aprovado! Pedido cancelado e horário liberado.'
-            : status === 'rejected'
-              ? 'Pedido recusado e horário liberado.'
-              : 'Status do pedido atualizado.';
+          : status === 'completed'
+            ? 'Pedido concluído! O kit já foi liberado para novas reservas.'
+            : status === 'cancelled'
+              ? 'Cancelamento aprovado! Pedido cancelado e horário liberado.'
+              : status === 'rejected'
+                ? 'Pedido recusado e horário liberado.'
+                : 'Status do pedido atualizado.';
       showToast('success', feedback);
     } catch {
       showToast('error', 'Erro ao atualizar pedido.');
@@ -874,6 +876,15 @@ export default function AdminDashboardModal({
                                     >
                                       <CheckCircle2 size={13} />
                                       Aceitar
+                                    </button>
+                                  ) : order.status === 'confirmed' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleUpdateOrderStatus(order, 'completed')}
+                                      className="inline-flex items-center gap-1 bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1.5 rounded-lg text-[11px] font-bold"
+                                    >
+                                      <Check size={13} />
+                                      Concluir · Liberar Kit
                                     </button>
                                   ) : order.status === 'cancel_requested' ? (
                                     <button
@@ -1985,14 +1996,14 @@ export default function AdminDashboardModal({
                                       </button>
                                     </>
                                   )}
-                                  {order.status === 'confirmed' && (
+                                  {(order.status === 'confirmed' || order.status === 'sent_whatsapp') && (
                                     <button
                                       type="button"
                                       onClick={() => void handleUpdateOrderStatus(order, 'completed')}
-                                      className="inline-flex items-center gap-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors"
+                                      className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors shadow-sm"
                                     >
                                       <Check size={14} />
-                                      Concluir &amp; Liberar Kit
+                                      Concluído · Liberar Kit
                                     </button>
                                   )}
                                   {phoneDigits && (

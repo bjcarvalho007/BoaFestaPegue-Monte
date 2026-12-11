@@ -5,10 +5,32 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+function detectMobileOrTablet(): { isIOS: boolean; isMobileOrTablet: boolean } {
+  if (typeof window === 'undefined') {
+    return { isIOS: false, isMobileOrTablet: false };
+  }
+  const userAgent = window.navigator.userAgent.toLowerCase();
+  const hasTouch = (window.navigator.maxTouchPoints || 0) > 0;
+  const isCoarsePointer = window.matchMedia('(pointer: coarse)').matches;
+  const isIOSDevice =
+    /iphone|ipad|ipod/.test(userAgent) || (/macintosh/.test(userAgent) && hasTouch);
+  const isMobileOrTabletDevice =
+    isIOSDevice ||
+    /android|webos|blackberry|iemobile|opera mini|tablet|playbook|silk/.test(userAgent) ||
+    isCoarsePointer;
+
+  return {
+    isIOS: isIOSDevice,
+    isMobileOrTablet: isMobileOrTabletDevice,
+  };
+}
+
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState(false);
-  const [isIOS, setIsIOS] = useState(false);
+  const [deviceInfo, setDeviceInfo] = useState<{ isIOS: boolean; isMobileOrTablet: boolean }>(() =>
+    detectMobileOrTablet()
+  );
 
   useEffect(() => {
     const isStandalone =
@@ -16,9 +38,13 @@ export function usePWAInstall() {
       (window.navigator as unknown as { standalone?: boolean }).standalone === true;
     setIsInstalled(isStandalone);
 
-    const userAgent = window.navigator.userAgent.toLowerCase();
-    const isIOSDevice = /iphone|ipad|ipod/.test(userAgent);
-    setIsIOS(isIOSDevice);
+    const updateDevice = () => {
+      setDeviceInfo(detectMobileOrTablet());
+    };
+    updateDevice();
+
+    const pointerQuery = window.matchMedia('(pointer: coarse)');
+    pointerQuery.addEventListener?.('change', updateDevice);
 
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
@@ -34,6 +60,7 @@ export function usePWAInstall() {
     window.addEventListener('appinstalled', handleAppInstalled);
 
     return () => {
+      pointerQuery.removeEventListener?.('change', updateDevice);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };
@@ -54,7 +81,8 @@ export function usePWAInstall() {
   return {
     isInstallable: !!deferredPrompt,
     isInstalled,
-    isIOS,
+    isIOS: deviceInfo.isIOS,
+    isMobileOrTablet: deviceInfo.isMobileOrTablet,
     install,
   };
 }
