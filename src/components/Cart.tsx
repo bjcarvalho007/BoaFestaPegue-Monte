@@ -14,13 +14,16 @@ import {
   Check,
   AlertTriangle,
   Calendar,
-  Clock,
   MapPin,
   Phone,
   CreditCard,
   Truck,
   Store,
   Bell,
+  Camera,
+  Hash,
+  MessageSquare,
+  ExternalLink,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -38,9 +41,8 @@ import {
 } from '../utils/notificationSound';
 import { syncPushSubscription } from '../utils/pushClient';
 import {
+  generateOrderNumber,
   getReservedQuantityForSlot,
-  getOccupiedRangesForProductOnDate,
-  formatEventTimeRange,
   normalizeProductStock,
   PAYMENT_METHOD_LABELS,
   FULFILLMENT_TYPE_LABELS,
@@ -55,13 +57,16 @@ interface CartProps {
   storeLocation: string;
   onRemove: (id: string) => void;
   onUpdateQuantity: (id: string, quantity: number) => void;
+  onUpdateItemDetails: (
+    id: string,
+    details: { itemNotes?: string; wantsPhoto?: boolean }
+  ) => void;
   whatsappNumber: string;
   userProfile: UserProfile | null;
   onOpenAuth: (subtitle?: string) => void;
   onSaveOrder: (details: {
+    orderNumber: string;
     eventDate?: string;
-    eventTime?: string;
-    eventEndTime?: string;
     customerPhone?: string;
     notifyOnAccept?: boolean;
     paymentMethod?: PaymentMethod;
@@ -81,14 +86,14 @@ export default function Cart({
   storeLocation,
   onRemove,
   onUpdateQuantity,
+  onUpdateItemDetails,
   whatsappNumber,
   userProfile,
   onOpenAuth,
   onSaveOrder,
 }: CartProps) {
+  const [draftOrderNumber, setDraftOrderNumber] = useState<string>(() => generateOrderNumber());
   const [eventDate, setEventDate] = useState('');
-  const [eventTime, setEventTime] = useState('');
-  const [eventEndTime, setEventEndTime] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [notifyOnAccept, setNotifyOnAccept] = useState(true);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pix');
@@ -98,6 +103,12 @@ export default function Cart({
   const [isSaving, setIsSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (items.length === 0) {
+      setDraftOrderNumber(generateOrderNumber());
+    }
+  }, [items.length]);
 
   useEffect(() => {
     if (userProfile?.phone && !customerPhone) {
@@ -120,7 +131,6 @@ export default function Cart({
 
   const hasPickupOnlyItem = pickupOnlyItems.length > 0;
   const effectiveFulfillmentType: FulfillmentType = hasPickupOnlyItem ? 'pickup' : fulfillmentType;
-  const isEndTimeInvalid = Boolean(eventTime && eventEndTime && eventEndTime <= eventTime);
 
   const itemAvailability = useMemo(() => {
     const map: Record<
@@ -133,7 +143,6 @@ export default function Cart({
         pickupOnly: boolean;
         allowSameDayMultiple: boolean;
         originalPrice?: number;
-        occupiedRanges: Array<{ id: string; start: string; end: string; quantity: number }>;
       }
     > = {};
 
@@ -144,16 +153,13 @@ export default function Cart({
       const allowSameDayMultiple =
         (liveProduct?.allowSameDayMultiple ?? item.allowSameDayMultiple) !== false;
       const originalPrice = liveProduct?.originalPrice ?? item.originalPrice;
-      const occupiedRanges = eventDate
-        ? getOccupiedRangesForProductOnDate(availabilitySlots, item.id, eventDate)
-        : [];
       const reserved = eventDate
         ? getReservedQuantityForSlot(
             availabilitySlots,
             item.id,
             eventDate,
-            eventTime,
-            eventEndTime,
+            undefined,
+            undefined,
             allowSameDayMultiple
           )
         : 0;
@@ -166,51 +172,70 @@ export default function Cart({
         pickupOnly,
         allowSameDayMultiple,
         originalPrice,
-        occupiedRanges,
       };
     }
 
     return map;
-  }, [items, products, availabilitySlots, eventDate, eventTime, eventEndTime]);
+  }, [items, products, availabilitySlots, eventDate]);
 
   const hasAnyConflict = items.some((item) => itemAvailability[item.id]?.hasConflict);
   const needsDeliveryAddress =
     effectiveFulfillmentType === 'delivery' && !deliveryAddress.trim();
+  const anyItemWantsPhoto = items.some((item) => Boolean(item.wantsPhoto));
+  const cleanAdminPhone = whatsappNumber.replace(/\D/g, '');
+
+  const buildPhotoWhatsAppUrl = (itemName?: string) => {
+    const text = encodeURIComponent(
+      `Olá! Gostaria de enviar a foto personalizada para o meu pedido *${draftOrderNumber}*${
+        itemName ? ` (Produto: ${itemName})` : ''
+      }${userProfile ? ` — Cliente: ${userProfile.displayName}` : ''}.`
+    );
+    return `https://wa.me/${cleanAdminPhone}?text=${text}`;
+  };
 
   const buildWhatsAppUrl = () => {
     const itemsList = items
-      .map(
-        (item) =>
-          `• ${item.name} (${item.quantity}x) - R$ ${(item.price * item.quantity).toFixed(2)}`
-      )
+      .map((item) => {
+        const lines = [
+          `• ${item.name} (${item.quantity}x) - R$ ${(item.price * item.quantity).toFixed(2)}`,
+        ];
+        if (item.itemNotes?.trim()) {
+          lines.push(`   Obs. do item: ${item.itemNotes.trim()}`);
+        }
+        if (item.wantsPhoto) {
+          lines.push(`   📸 Foto personalizada: cliente enviará por este WhatsApp`);
+        }
+        return lines.join('\n');
+      })
       .join('\n');
 
     const activePhone = customerPhone.trim() || userProfile?.phone || '';
-    const timeRangeText = formatEventTimeRange(eventTime, eventEndTime);
     const locationLine =
       effectiveFulfillmentType === 'delivery'
         ? `Endereço de Entrega / Local: ${deliveryAddress.trim()}`
         : `Retirada no Local: ${storeLocation}${deliveryAddress.trim() ? ` (Local da festa: ${deliveryAddress.trim()})` : ''}`;
 
     const extraInfo = [
+      `*PEDIDO Nº:* ${draftOrderNumber}`,
       userProfile ? `Cliente: ${userProfile.displayName} (${userProfile.email})` : '',
       activePhone ? `Contato para Aviso: ${activePhone}` : '',
-      eventDate ? `Data da Festa: ${eventDate}` : '',
-      timeRangeText
-        ? `${effectiveFulfillmentType === 'pickup' ? 'Retirada / Devolução' : 'Início / Fim'}: ${timeRangeText}`
-        : '',
+      eventDate ? `Data Desejada: ${eventDate}` : '',
       `Pagamento: ${PAYMENT_METHOD_LABELS[paymentMethod]}`,
       `Modalidade: ${FULFILLMENT_TYPE_LABELS[effectiveFulfillmentType]}`,
       locationLine,
       notifyOnAccept ? 'Aviso de Confirmação: Sim (Site e Contato)' : '',
-      notes ? `Observações: ${notes}` : '',
+      anyItemWantsPhoto
+        ? `Fotos para o produto: Vinculadas ao pedido ${draftOrderNumber} (enviarei nesta conversa)`
+        : '',
+      notes ? `Observações Gerais: ${notes}` : '',
     ]
       .filter(Boolean)
       .join('\n');
 
     const message = encodeURIComponent(
-      `*SOLICITAÇÃO DE RESERVA - BOA FESTA*\n\n` +
-        `Olá! Solicitei a reserva pelo site para os seguintes kits:\n\n` +
+      `*SOLICITAÇÃO DE PEDIDO - BOA FESTA*\n` +
+        `*Nº DO PEDIDO: ${draftOrderNumber}*\n\n` +
+        `Olá! Solicitei a reserva pelo site para os seguintes produtos:\n\n` +
         `${itemsList}\n\n` +
         (extraInfo ? `${extraInfo}\n\n` : '') +
         `*TOTAL ESTIMADO:* R$ ${total.toFixed(2)}\n\n` +
@@ -218,23 +243,21 @@ export default function Cart({
         `Aguardando a verificação e confirmação pelo painel!`
     );
 
-    const cleanPhone = whatsappNumber.replace(/\D/g, '');
-    return `https://wa.me/${cleanPhone}?text=${message}`;
+    return `https://wa.me/${cleanAdminPhone}?text=${message}`;
   };
 
   const handleSaveForLater = async () => {
     if (items.length === 0) return;
     setValidationError(null);
     if (!userProfile) {
-      onOpenAuth('Entre na sua conta para salvar seus kits escolhidos.');
+      onOpenAuth('Entre na sua conta para salvar seus produtos escolhidos.');
       return;
     }
     setIsSaving(true);
     try {
       await onSaveOrder({
+        orderNumber: draftOrderNumber,
         eventDate,
-        eventTime,
-        eventEndTime,
         customerPhone: customerPhone.trim(),
         notifyOnAccept,
         paymentMethod,
@@ -243,7 +266,7 @@ export default function Cart({
         notes,
         status: 'saved',
       });
-      setSavedNotice('Compra salva em "Minhas Compras"!');
+      setSavedNotice(`Pedido ${draftOrderNumber} salvo em "Meus Pedidos"!`);
       setTimeout(() => setSavedNotice(null), 3500);
     } finally {
       setIsSaving(false);
@@ -251,25 +274,17 @@ export default function Cart({
   };
 
   const handleBlockedReserveClick = () => {
-    if (!eventDate || !eventTime || !eventEndTime) {
-      setValidationError(
-        'Informe a data, o horário de retirada/início e o horário de fim/devolução.'
-      );
-      return;
-    }
-    if (isEndTimeInvalid) {
-      setValidationError(
-        'O horário de término/devolução precisa ser maior que o horário de retirada/início.'
-      );
+    if (!eventDate) {
+      setValidationError('Informe a data em que deseja o produto.');
       return;
     }
     if (needsDeliveryAddress) {
-      setValidationError('Informe o endereço completo para a entrega dos kits.');
+      setValidationError('Informe o endereço completo para a entrega dos produtos.');
       return;
     }
     if (hasAnyConflict) {
       setValidationError(
-        'Um ou mais kits ultrapassam a quantidade disponível para esta data e intervalo de horário.'
+        'Um ou mais produtos ultrapassam a quantidade disponível para esta data.'
       );
       return;
     }
@@ -283,19 +298,16 @@ export default function Cart({
       items.length === 0 ||
       !userProfile ||
       !eventDate ||
-      !eventTime ||
-      !eventEndTime ||
-      isEndTimeInvalid ||
       hasAnyConflict ||
       needsDeliveryAddress
     ) {
       return;
     }
     setValidationError(null);
+    const currentOrderNumber = draftOrderNumber;
     void onSaveOrder({
+      orderNumber: currentOrderNumber,
       eventDate,
-      eventTime,
-      eventEndTime,
       customerPhone: customerPhone.trim(),
       notifyOnAccept,
       paymentMethod,
@@ -304,14 +316,12 @@ export default function Cart({
       notes,
       status: 'sent_whatsapp',
     });
+    setDraftOrderNumber(generateOrderNumber());
   };
 
   const canSendReservation = Boolean(
     userProfile &&
       eventDate &&
-      eventTime &&
-      eventEndTime &&
-      !isEndTimeInvalid &&
       !hasAnyConflict &&
       !needsDeliveryAddress &&
       items.length > 0
@@ -336,10 +346,18 @@ export default function Cart({
             className="fixed top-0 right-0 h-full w-full max-w-md bg-white shadow-2xl z-[70] flex flex-col"
           >
             <div className="p-6 border-b border-gray-100 flex items-center justify-between">
-              <h2 className="text-xl font-bold flex items-center gap-3 font-display uppercase tracking-tight">
-                <ShoppingBag size={24} className="text-pink-500" />
-                Sua Reserva
-              </h2>
+              <div>
+                <h2 className="text-xl font-bold flex items-center gap-3 font-display uppercase tracking-tight">
+                  <ShoppingBag size={24} className="text-pink-500" />
+                  Sua Reserva
+                </h2>
+                {items.length > 0 && (
+                  <p className="inline-flex items-center gap-1 text-[11px] font-bold text-pink-600 mt-1 tabular-nums">
+                    <Hash size={11} />
+                    Pedido Nº: {draftOrderNumber}
+                  </p>
+                )}
+              </div>
               <button
                 onClick={onClose}
                 className="p-2 hover:bg-gray-100 rounded-full transition-colors"
@@ -375,194 +393,181 @@ export default function Cart({
                       hasConflict: false,
                       pickupOnly: false,
                       allowSameDayMultiple: true,
-                      occupiedRanges: [],
                     };
                     return (
                       <div
                         key={item.id}
-                        className="flex min-h-[100px] gap-4 group border-b border-gray-50 pb-5 last:border-0 last:pb-0"
+                        className="space-y-3 border-b border-gray-100 pb-5 last:border-0 last:pb-0"
                       >
-                        <div className="w-20 h-20 sm:w-24 sm:h-24 bg-gray-50 rounded-2xl overflow-hidden flex-shrink-0 border border-gray-100">
-                          <img
-                            src={getImageUrl(item.image)}
-                            alt={item.name}
-                            className="w-full h-full object-cover"
-                            referrerPolicy="no-referrer"
-                          />
-                        </div>
-                        <div className="flex-1 flex flex-col justify-between py-1">
-                          <div>
-                            <div className="flex justify-between items-start">
-                              <h4 className="font-semibold text-gray-900 leading-tight pr-4">
-                                {item.name}
-                              </h4>
-                              <button
-                                onClick={() => onRemove(item.id)}
-                                className="p-1 text-gray-300 hover:text-red-500 transition-colors"
-                                aria-label="Remover item"
-                              >
-                                <Trash2 size={16} />
-                              </button>
-                            </div>
-                            <p
-                              className={`text-[11px] font-semibold mt-1 tabular-nums ${
-                                info.hasConflict
-                                  ? 'text-red-600'
-                                  : info.available <= 1
-                                    ? 'text-amber-600'
-                                    : 'text-emerald-600'
-                              }`}
-                            >
-                              {eventDate
-                                ? info.available === 0
-                                  ? !info.allowSameDayMultiple
-                                    ? 'Reservado para o dia inteiro nesta data'
-                                    : 'Indisponível neste intervalo de horário'
-                                  : eventTime && eventEndTime && !isEndTimeInvalid
-                                    ? `${info.available} unidade(s) livre(s) das ${eventTime} às ${eventEndTime}`
-                                    : !info.allowSameDayMultiple
-                                      ? `${info.available} unidade(s) livre(s) nesta data (1 reserva/dia)`
-                                      : `${info.available} unidade(s) livre(s) — informe início e fim`
-                                : `${info.totalStock} unidade(s) em estoque`}
-                            </p>
-                            {eventDate && info.occupiedRanges.length > 0 && info.allowSameDayMultiple && (
-                              <p className="text-[10px] font-medium text-amber-700 mt-0.5 tabular-nums">
-                                Horário(s) ocupado(s) nesta data:{' '}
-                                {info.occupiedRanges.map((r) => `${r.start}–${r.end}`).join(', ')} (livre nos demais)
-                              </p>
-                            )}
-                            {info.pickupOnly && (
-                              <p className="text-[10px] font-bold text-pink-600 mt-0.5">
-                                Somente retirada no local
-                              </p>
-                            )}
+                        <div className="flex min-h-[96px] gap-4 group">
+                          <div className="w-20 h-20 sm:w-24 sm:h-24 bg-gray-50 rounded-2xl overflow-hidden flex-shrink-0 border border-gray-100">
+                            <img
+                              src={getImageUrl(item.image)}
+                              alt={item.name}
+                              className="w-full h-full object-cover"
+                              referrerPolicy="no-referrer"
+                            />
                           </div>
+                          <div className="flex-1 flex flex-col justify-between py-1">
+                            <div>
+                              <div className="flex justify-between items-start">
+                                <h4 className="font-semibold text-gray-900 leading-tight pr-4">
+                                  {item.name}
+                                </h4>
+                                <button
+                                  onClick={() => onRemove(item.id)}
+                                  className="p-1 text-gray-300 hover:text-red-500 transition-colors"
+                                  aria-label="Remover item"
+                                >
+                                  <Trash2 size={16} />
+                                </button>
+                              </div>
+                              <p
+                                className={`text-[11px] font-semibold mt-1 tabular-nums ${
+                                  info.hasConflict
+                                    ? 'text-red-600'
+                                    : info.available <= 1
+                                      ? 'text-amber-600'
+                                      : 'text-emerald-600'
+                                }`}
+                              >
+                                {eventDate
+                                  ? info.available === 0
+                                    ? 'Indisponível nesta data'
+                                    : `${info.available} unidade(s) livre(s) em ${eventDate}`
+                                  : `${info.totalStock} unidade(s) em estoque`}
+                              </p>
+                              {info.pickupOnly && (
+                                <p className="text-[10px] font-bold text-pink-600 mt-0.5">
+                                  Somente retirada no local
+                                </p>
+                              )}
+                            </div>
 
-                          <div className="flex items-center justify-between mt-2">
-                            <div className="flex items-center bg-gray-50 rounded-lg p-1">
-                              <button
-                                onClick={() =>
-                                  onUpdateQuantity(item.id, Math.max(1, item.quantity - 1))
-                                }
-                                className="w-6 h-6 flex items-center justify-center text-gray-500 hover:text-black transition-colors"
-                              >
-                                <Minus size={12} />
-                              </button>
-                              <span className="text-xs font-bold w-6 text-center tabular-nums">
-                                {item.quantity}
-                              </span>
-                              <button
-                                disabled={item.quantity >= info.available}
-                                onClick={() =>
-                                  onUpdateQuantity(
-                                    item.id,
-                                    Math.min(Math.max(1, info.available), item.quantity + 1)
-                                  )
-                                }
-                                className="w-6 h-6 flex items-center justify-center text-gray-500 hover:text-black transition-colors disabled:opacity-35"
-                              >
-                                <Plus size={12} />
-                              </button>
-                            </div>
-                            <div className="text-right">
-                              {typeof info.originalPrice === 'number' &&
-                                info.originalPrice > item.price && (
-                                  <span className="block text-[10px] text-gray-400 line-through tabular-nums">
-                                    R${' '}
-                                    {(info.originalPrice * item.quantity).toLocaleString('pt-BR', {
-                                      minimumFractionDigits: 2,
-                                    })}
-                                  </span>
-                                )}
-                              <span className="font-bold text-gray-900 text-sm tabular-nums">
-                                R${' '}
-                                {(item.price * item.quantity).toLocaleString('pt-BR', {
-                                  minimumFractionDigits: 2,
-                                })}
-                              </span>
+                            <div className="flex items-center justify-between mt-2">
+                              <div className="flex items-center bg-gray-50 rounded-lg p-1">
+                                <button
+                                  onClick={() =>
+                                    onUpdateQuantity(item.id, Math.max(1, item.quantity - 1))
+                                  }
+                                  className="w-6 h-6 flex items-center justify-center text-gray-500 hover:text-black transition-colors"
+                                >
+                                  <Minus size={12} />
+                                </button>
+                                <span className="text-xs font-bold w-6 text-center tabular-nums">
+                                  {item.quantity}
+                                </span>
+                                <button
+                                  disabled={item.quantity >= info.available}
+                                  onClick={() =>
+                                    onUpdateQuantity(
+                                      item.id,
+                                      Math.min(Math.max(1, info.available), item.quantity + 1)
+                                    )
+                                  }
+                                  className="w-6 h-6 flex items-center justify-center text-gray-500 hover:text-black transition-colors disabled:opacity-35"
+                                >
+                                  <Plus size={12} />
+                                </button>
+                              </div>
+                              <div className="text-right">
+                                {typeof info.originalPrice === 'number' &&
+                                  info.originalPrice > item.price && (
+                                    <span className="block text-[10px] text-gray-400 line-through tabular-nums">
+                                      R${' '}
+                                      {(info.originalPrice * item.quantity).toLocaleString('pt-BR', {
+                                        minimumFractionDigits: 2,
+                                      })}
+                                    </span>
+                                  )}
+                                <span className="font-bold text-gray-900 text-sm tabular-nums">
+                                  R${' '}
+                                  {(item.price * item.quantity).toLocaleString('pt-BR', {
+                                    minimumFractionDigits: 2,
+                                  })}
+                                </span>
+                              </div>
                             </div>
                           </div>
+                        </div>
+
+                        {/* Observação individual do produto + opção de foto */}
+                        <div className="bg-gray-50/90 border border-gray-100 rounded-2xl p-3 space-y-2">
+                          <label className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                            <MessageSquare size={11} className="text-pink-500" />
+                            Como deseja este produto? (opcional)
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={300}
+                            value={item.itemNotes || ''}
+                            onChange={(e) =>
+                              onUpdateItemDetails(item.id, { itemNotes: e.target.value })
+                            }
+                            placeholder="Ex: Nome, idade, cores ou detalhes que deseja..."
+                            className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs outline-none focus:border-pink-400"
+                          />
+                          <label className="flex items-start gap-2 text-[11px] text-gray-700 cursor-pointer pt-0.5">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(item.wantsPhoto)}
+                              onChange={(e) =>
+                                onUpdateItemDetails(item.id, { wantsPhoto: e.target.checked })
+                              }
+                              className="mt-0.5 accent-pink-500 rounded"
+                            />
+                            <span className="leading-snug flex items-center gap-1.5 font-medium">
+                              <Camera size={12} className="text-pink-500 shrink-0" />
+                              Quero colocar foto personalizada neste produto
+                            </span>
+                          </label>
+                          {item.wantsPhoto && (
+                            <div className="bg-pink-50 border border-pink-100 rounded-xl p-2.5 text-[11px] text-pink-900 space-y-1.5">
+                              <p className="leading-snug">
+                                Envie a foto para o WhatsApp do Administrador (Fale Conosco) vinculada ao pedido{' '}
+                                <strong className="tabular-nums">{draftOrderNumber}</strong>.
+                              </p>
+                              <a
+                                href={buildPhotoWhatsAppUrl(item.name)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-[10px] font-bold transition-colors"
+                              >
+                                <Camera size={11} />
+                                Enviar Foto no WhatsApp do Admin
+                                <ExternalLink size={10} />
+                              </a>
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
                   })}
 
                   <div className="pt-4 border-t border-gray-100 space-y-4">
-                    {/* Data e Intervalo de Horário */}
-                    <div className="space-y-3">
-                      <div>
-                        <label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                          <Calendar size={11} className="text-pink-500" />
-                          Data da Festa *
-                        </label>
-                        <input
-                          type="date"
-                          min={todayIso}
-                          value={eventDate}
-                          onChange={(e) => {
-                            setEventDate(e.target.value);
-                            setValidationError(null);
-                          }}
-                          className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs outline-none focus:border-pink-400"
-                        />
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                            <Clock size={11} className="text-pink-500" />
-                            {effectiveFulfillmentType === 'pickup'
-                              ? 'Retirada / Início *'
-                              : 'Início do Evento *'}
-                          </label>
-                          <input
-                            type="time"
-                            value={eventTime}
-                            onChange={(e) => {
-                              setEventTime(e.target.value);
-                              setValidationError(null);
-                            }}
-                            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs outline-none focus:border-pink-400"
-                          />
-                        </div>
-                        <div>
-                          <label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
-                            <Clock size={11} className="text-pink-500" />
-                            {effectiveFulfillmentType === 'pickup'
-                              ? 'Fim / Devolução *'
-                              : 'Fim do Evento *'}
-                          </label>
-                          <input
-                            type="time"
-                            value={eventEndTime}
-                            onChange={(e) => {
-                              setEventEndTime(e.target.value);
-                              setValidationError(null);
-                            }}
-                            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs outline-none focus:border-pink-400"
-                          />
-                        </div>
-                      </div>
-                      <p className="text-[10px] text-gray-400 leading-snug">
-                        O horário de término define quando o kit fica livre novamente para outra reserva no mesmo dia.
-                      </p>
+                    {/* Somente Data Desejada */}
+                    <div>
+                      <label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-1">
+                        <Calendar size={11} className="text-pink-500" />
+                        Data que Deseja o Produto *
+                      </label>
+                      <input
+                        type="date"
+                        min={todayIso}
+                        value={eventDate}
+                        onChange={(e) => {
+                          setEventDate(e.target.value);
+                          setValidationError(null);
+                        }}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs outline-none focus:border-pink-400"
+                      />
                     </div>
-
-                    {isEndTimeInvalid && (
-                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-start gap-2">
-                        <AlertTriangle size={15} className="shrink-0 mt-0.5 text-amber-600" />
-                        <span>
-                          O horário de fim/devolução deve ser depois do horário de retirada/início.
-                        </span>
-                      </div>
-                    )}
 
                     {hasAnyConflict && (
                       <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-start gap-2">
                         <AlertTriangle size={15} className="shrink-0 mt-0.5" />
                         <span>
-                          Quantidade indisponível para esta data e horário. Ajuste a quantidade ou
-                          escolha outro horário livre.
+                          Quantidade indisponível para esta data. Ajuste a quantidade ou escolha outra data.
                         </span>
                       </div>
                     )}
@@ -709,16 +714,16 @@ export default function Cart({
                       </label>
                     </div>
 
-                    {/* Observações */}
+                    {/* Observações Gerais */}
                     <div>
                       <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-400 mb-1">
-                        Observações (opcional)
+                        Observações Gerais do Pedido (opcional)
                       </label>
                       <input
                         type="text"
                         value={notes}
                         onChange={(e) => setNotes(e.target.value)}
-                        placeholder="Ex: Nome/idade no painel ou troco para dinheiro"
+                        placeholder="Ex: Horário aproximado ou troco para dinheiro"
                         className="w-full bg-gray-50 border border-gray-100 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-pink-300"
                       />
                     </div>
@@ -730,9 +735,14 @@ export default function Cart({
             {items.length > 0 && (
               <div className="p-6 border-t border-gray-100 bg-gray-50/50 space-y-3">
                 <div className="flex justify-between items-center mb-1 px-2">
-                  <span className="text-gray-400 font-bold uppercase text-[10px] tracking-widest leading-none">
-                    Total Locação
-                  </span>
+                  <div>
+                    <span className="text-gray-400 font-bold uppercase text-[10px] tracking-widest leading-none block">
+                      Total Pedido
+                    </span>
+                    <span className="text-[10px] font-bold text-pink-600 tabular-nums">
+                      Nº {draftOrderNumber}
+                    </span>
+                  </div>
                   <span className="text-2xl font-black text-gray-900 tracking-tight tabular-nums">
                     R$ {total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   </span>
@@ -781,12 +791,10 @@ export default function Cart({
                     {!userProfile
                       ? 'Entrar para Reservar & WhatsApp'
                       : hasAnyConflict
-                        ? 'Horário / Estoque Indisponível'
-                        : isEndTimeInvalid
-                          ? 'Corrija o Horário de Término'
-                          : needsDeliveryAddress
-                            ? 'Informe o Endereço de Entrega'
-                            : 'Informe Data, Início e Fim'}
+                        ? 'Estoque Indisponível na Data'
+                        : needsDeliveryAddress
+                          ? 'Informe o Endereço de Entrega'
+                          : 'Informe a Data Desejada'}
                   </button>
                 )}
               </div>

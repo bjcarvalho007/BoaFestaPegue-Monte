@@ -62,8 +62,11 @@ import {
   PaymentMethod,
   FulfillmentType,
   NotificationSoundId,
+  TextSizeOption,
+  LogoDisplayMode,
 } from '../types';
 import { isValidNotificationSound } from '../utils/notificationSound';
+import { applyFontScaleToDocument, writeCachedStoreSettings } from '../utils/storeCache';
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   pix: 'Pix',
@@ -82,9 +85,28 @@ import { CATEGORIES } from '../data/mockData';
 import { sanitizeExternalUrl, sanitizeMailtoEmail } from '../utils/security';
 import { normalizeImageForStorage, isGoogleDriveFolderUrl } from '../utils/image';
 
+const VALID_TEXT_SIZES: TextSizeOption[] = ['sm', 'md', 'lg', 'xl'];
+const VALID_LOGO_MODES: LogoDisplayMode[] = ['both', 'logo_only', 'text_only'];
+
+function sanitizeTextSize(value: unknown, fallback: TextSizeOption = 'md'): TextSizeOption {
+  return typeof value === 'string' && VALID_TEXT_SIZES.includes(value as TextSizeOption)
+    ? (value as TextSizeOption)
+    : fallback;
+}
+
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   storeName: 'BOA FESTA',
   storeSubtitle: 'Pegue & Monte',
+  logoUrl: '',
+  logoDisplayMode: 'both',
+  logoHeight: 44,
+  fontScale: 100,
+  brandTitleSize: 'md',
+  heroTitleSize: 'md',
+  heroDescSize: 'md',
+  sectionTitleSize: 'md',
+  cardTitleSize: 'md',
+  cardDescSize: 'md',
   heroBadge: 'Celebre com estilo',
   heroTitleLine1: 'A Festa',
   heroTitleLine2: 'Dos Seus',
@@ -106,14 +128,19 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
     { step: '03', title: 'Retire', desc: 'Retire o kit completo e limpo em nosso ponto de entrega.' },
     { step: '04', title: 'Celebre', desc: 'Monte do seu jeito e aproveite momentos inesquecíveis!' },
   ],
+  testimonialsTitle: 'O que nossos clientes dizem',
   location: 'Araguaína - TO',
   whatsappNumber: WHATSAPP_NUMBER,
   contactEmail: CONTACT_EMAIL,
   instagramUrl: 'https://www.instagram.com/boa_festapegueemonte?igsh=aGE2bDZuMmNhbHJi',
   footerDescription: 'Soluções criativas e elegantes para tornar sua festa inesquecível. Praticidade que encanta.',
   footerCopyright: '© 2024 TODOS OS DIREITOS RESERVADOS',
+  footerDevLabel: 'PROJETO BY',
+  footerDevName: 'B.J.C',
   categories: CATEGORIES,
   notificationSound: 'chime',
+  catalogInitialized: false,
+  reviewsInitialized: false,
 };
 
 const LOCAL_ORDERS_KEY = 'boa_festa_saved_orders_v1';
@@ -512,6 +539,39 @@ export function subscribeToAllUsers(
   );
 }
 
+export async function updateUserProfileByAdmin(user: UserProfile): Promise<UserProfile> {
+  const cleanName = user.displayName.trim().slice(0, 120) || 'Cliente';
+  const cleanPhone = (user.phone || '').trim().slice(0, 30);
+  const cleanAddress = (user.address || '').trim().slice(0, 200);
+  const now = new Date().toISOString();
+  const safeRole: UserRole = isAdminEmail(user.email) ? user.role : 'client';
+
+  await setDoc(
+    doc(db, 'users', user.uid),
+    {
+      uid: user.uid,
+      email: user.email,
+      displayName: cleanName,
+      phone: cleanPhone,
+      address: cleanAddress,
+      ...(user.photoURL ? { photoURL: user.photoURL.slice(0, 400000) } : {}),
+      role: safeRole,
+      createdAt: user.createdAt || now,
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+
+  return {
+    ...user,
+    displayName: cleanName,
+    phone: cleanPhone,
+    address: cleanAddress,
+    role: safeRole,
+    updatedAt: now,
+  };
+}
+
 export async function deleteUserProfileDoc(uid: string): Promise<void> {
   await deleteDoc(doc(db, 'users', uid));
 }
@@ -714,8 +774,13 @@ export async function saveStoreSettings(settings: StoreSettings): Promise<void> 
   const finalHeroImages =
     dedupedHeroImages.length > 0 ? dedupedHeroImages : [safeHeroImage];
 
-  const safeCategories = (settings.categories || ['Todos']).filter(Boolean).slice(0, 20);
-  const safeSteps = (settings.howItWorksSteps || DEFAULT_STORE_SETTINGS.howItWorksSteps || [])
+  const safeCategories = (Array.isArray(settings.categories) ? settings.categories : ['Todos'])
+    .filter(Boolean)
+    .slice(0, 20);
+  const rawSteps = Array.isArray(settings.howItWorksSteps)
+    ? settings.howItWorksSteps
+    : DEFAULT_STORE_SETTINGS.howItWorksSteps || [];
+  const safeSteps = rawSteps
     .slice(0, 8)
     .map((s) => ({
       step: String(s.step || '').slice(0, 12),
@@ -732,9 +797,38 @@ export async function saveStoreSettings(settings: StoreSettings): Promise<void> 
     ? (settings.announcementSentAt || new Date().toISOString()).trim().slice(0, 64)
     : '';
 
-  await setDoc(doc(db, 'settings', 'store'), {
+  const safeLogoUrl = (settings.logoUrl || '').trim()
+    ? normalizeImageForStorage(settings.logoUrl).slice(0, 400000)
+    : '';
+  const safeLogoMode: LogoDisplayMode =
+    typeof settings.logoDisplayMode === 'string' &&
+    VALID_LOGO_MODES.includes(settings.logoDisplayMode as LogoDisplayMode)
+      ? (settings.logoDisplayMode as LogoDisplayMode)
+      : 'both';
+  const rawLogoHeight = Number(settings.logoHeight);
+  const safeLogoHeight =
+    !Number.isNaN(rawLogoHeight) && rawLogoHeight >= 24 && rawLogoHeight <= 120
+      ? Math.round(rawLogoHeight)
+      : 44;
+  const rawFontScale = Number(settings.fontScale);
+  const safeFontScale =
+    !Number.isNaN(rawFontScale) && rawFontScale >= 75 && rawFontScale <= 140
+      ? Math.round(rawFontScale)
+      : 100;
+
+  const payload: StoreSettings = {
     storeName: (settings.storeName || DEFAULT_STORE_SETTINGS.storeName).trim().slice(0, 100),
     storeSubtitle: (settings.storeSubtitle || '').trim().slice(0, 100),
+    logoUrl: safeLogoUrl,
+    logoDisplayMode: safeLogoMode,
+    logoHeight: safeLogoHeight,
+    fontScale: safeFontScale,
+    brandTitleSize: sanitizeTextSize(settings.brandTitleSize, 'md'),
+    heroTitleSize: sanitizeTextSize(settings.heroTitleSize, 'md'),
+    heroDescSize: sanitizeTextSize(settings.heroDescSize, 'md'),
+    sectionTitleSize: sanitizeTextSize(settings.sectionTitleSize, 'md'),
+    cardTitleSize: sanitizeTextSize(settings.cardTitleSize, 'md'),
+    cardDescSize: sanitizeTextSize(settings.cardDescSize, 'md'),
     heroBadge: (settings.heroBadge || '').trim().slice(0, 100),
     heroTitleLine1: (settings.heroTitleLine1 || '').trim().slice(0, 80),
     heroTitleLine2: (settings.heroTitleLine2 || '').trim().slice(0, 80),
@@ -751,18 +845,27 @@ export async function saveStoreSettings(settings: StoreSettings): Promise<void> 
     howItWorksTitle: (settings.howItWorksTitle || '').trim().slice(0, 100),
     howItWorksSubtitle: (settings.howItWorksSubtitle || '').trim().slice(0, 160),
     howItWorksSteps: safeSteps,
+    testimonialsTitle: (settings.testimonialsTitle || '').trim().slice(0, 120),
     location: (settings.location || DEFAULT_STORE_SETTINGS.location).trim().slice(0, 120),
     whatsappNumber: (settings.whatsappNumber || DEFAULT_STORE_SETTINGS.whatsappNumber).trim().slice(0, 30),
     contactEmail: safeEmail.slice(0, 200),
     instagramUrl: safeInstagram.slice(0, 300),
     footerDescription: (settings.footerDescription || '').trim().slice(0, 300),
     footerCopyright: (settings.footerCopyright || '').trim().slice(0, 120),
-    categories: safeCategories,
+    footerDevLabel: (settings.footerDevLabel || '').trim().slice(0, 80),
+    footerDevName: (settings.footerDevName || '').trim().slice(0, 80),
+    categories: safeCategories.length > 0 ? safeCategories : ['Todos'],
     notificationSound: safeNotificationSound,
     announcementTitle: cleanAnnouncementTitle,
     announcementMessage: cleanAnnouncementMessage,
     announcementSentAt: cleanAnnouncementSentAt,
-  });
+    catalogInitialized: Boolean(settings.catalogInitialized),
+    reviewsInitialized: Boolean(settings.reviewsInitialized),
+  };
+
+  await setDoc(doc(db, 'settings', 'store'), payload);
+  writeCachedStoreSettings(payload);
+  applyFontScaleToDocument(payload.fontScale);
 }
 
 export function subscribeToReviews(
@@ -968,9 +1071,7 @@ export function getReservedQuantityForSlot(
         : null;
 
     if (targetStart === null || targetEnd === null) {
-      if (slotStart === null || slotEnd === null) {
-        reserved += slotQty;
-      }
+      reserved += slotQty;
       continue;
     }
 
@@ -1018,17 +1119,40 @@ export function subscribeToAvailability(
   );
 }
 
+export function generateOrderNumber(): string {
+  const now = new Date();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const randomCode = String(Math.floor(1000 + Math.random() * 9000));
+  return `BF-${mm}${dd}-${randomCode}`;
+}
+
+export function getDisplayOrderNumber(order: Pick<SavedOrder, 'id' | 'orderNumber'>): string {
+  const num = order.orderNumber?.trim();
+  if (num) return num;
+  return `#${order.id.slice(-6).toUpperCase()}`;
+}
+
 export async function saveOrder(
   order: Omit<SavedOrder, 'id' | 'createdAt'>,
   onPermissionDenied?: (detail?: string) => void
 ): Promise<string> {
   const createdAt = new Date().toISOString();
+  const cleanOrderNumber = (order.orderNumber?.trim() || generateOrderNumber())
+    .toUpperCase()
+    .slice(0, 40);
   const cleanEventDate = order.eventDate?.trim().slice(0, 40) || '';
   const cleanEventTime = order.eventTime?.trim().slice(0, 20) || '';
   const cleanEventEndTime = order.eventEndTime?.trim().slice(0, 20) || '';
   const cleanPhone = order.customerPhone?.trim().slice(0, 30) || '';
   const cleanAddress = order.deliveryAddress?.trim().slice(0, 240) || '';
+  const sanitizedItems = order.items.slice(0, 50).map((item) => ({
+    ...item,
+    ...(item.itemNotes?.trim() ? { itemNotes: item.itemNotes.trim().slice(0, 300) } : {}),
+    ...(item.wantsPhoto ? { wantsPhoto: true } : {}),
+  }));
   const payload = {
+    orderNumber: cleanOrderNumber,
     userId: order.userId,
     customerName: order.customerName.slice(0, 120),
     customerEmail: order.customerEmail.slice(0, 200),
@@ -1037,7 +1161,7 @@ export async function saveOrder(
     ...(order.paymentMethod ? { paymentMethod: order.paymentMethod } : {}),
     ...(order.fulfillmentType ? { fulfillmentType: order.fulfillmentType } : {}),
     ...(cleanAddress ? { deliveryAddress: cleanAddress } : {}),
-    items: order.items.slice(0, 50),
+    items: sanitizedItems,
     total: Number(order.total) || 0,
     ...(cleanEventDate ? { eventDate: cleanEventDate } : {}),
     ...(cleanEventTime ? { eventTime: cleanEventTime } : {}),
@@ -1245,6 +1369,70 @@ export async function sendOrderAdminNotice(orderId: string, notice: string): Pro
     adminNotice: cleanNotice,
     adminNoticeAt: new Date().toISOString(),
   });
+}
+
+export async function updateOrderDetailsByAdmin(
+  order: SavedOrder,
+  updates: {
+    customerName: string;
+    customerPhone?: string;
+    eventDate?: string;
+    eventTime?: string;
+    eventEndTime?: string;
+    deliveryAddress?: string;
+    total: number;
+    notes?: string;
+    status: OrderStatus;
+  }
+): Promise<void> {
+  const cleanDate = (updates.eventDate || '').trim().slice(0, 40);
+  const cleanStart = (updates.eventTime || '').trim().slice(0, 20);
+  const cleanEnd = (updates.eventEndTime || '').trim().slice(0, 20);
+  const cleanPhone = (updates.customerPhone || '').trim().slice(0, 30);
+  const cleanAddr = (updates.deliveryAddress || '').trim().slice(0, 240);
+  const cleanNotes = (updates.notes || '').trim().slice(0, 500);
+  const cleanName = updates.customerName.trim().slice(0, 120) || order.customerName;
+  const cleanTotal = Math.max(0, Number(updates.total) || 0);
+
+  await updateDoc(doc(db, 'orders', order.id), {
+    customerName: cleanName,
+    customerPhone: cleanPhone,
+    eventDate: cleanDate,
+    eventTime: cleanStart,
+    eventEndTime: cleanEnd,
+    deliveryAddress: cleanAddr,
+    total: cleanTotal,
+    notes: cleanNotes,
+    status: updates.status,
+  });
+
+  if (cleanDate) {
+    const slotRef = doc(db, 'availability', order.id);
+    if (
+      updates.status === 'sent_whatsapp' ||
+      updates.status === 'confirmed' ||
+      updates.status === 'cancel_requested'
+    ) {
+      await setDoc(slotRef, {
+        userId: order.userId,
+        eventDate: cleanDate,
+        ...(cleanStart ? { eventTime: cleanStart } : {}),
+        ...(cleanEnd ? { eventEndTime: cleanEnd } : {}),
+        items: order.items.slice(0, 50).map((item) => ({
+          id: item.id,
+          quantity: Math.max(1, Number(item.quantity) || 1),
+        })),
+        status: updates.status,
+        createdAt: order.createdAt,
+      }).catch(() => {
+        // Ignore availability mirror errors
+      });
+    } else {
+      await updateDoc(slotRef, { status: updates.status }).catch(async () => {
+        await deleteDoc(slotRef).catch(() => {});
+      });
+    }
+  }
 }
 
 export async function deleteOrder(orderId: string, userId?: string): Promise<void> {

@@ -70,39 +70,59 @@ service cloud.firestore {
     function isValidStoreSettings(data) {
       return data.keys().hasAll(['storeName', 'location', 'whatsappNumber', 'contactEmail']) &&
         data.keys().hasOnly([
-          'storeName', 'storeSubtitle', 'heroBadge', 'heroTitleLine1',
+          'storeName', 'storeSubtitle', 'logoUrl', 'logoDisplayMode', 'logoHeight',
+          'fontScale', 'brandTitleSize', 'heroTitleSize', 'heroDescSize',
+          'sectionTitleSize', 'cardTitleSize', 'cardDescSize',
+          'heroBadge', 'heroTitleLine1',
           'heroTitleLine2', 'heroTitleHighlight', 'heroDescription', 'heroImage',
           'heroImages', 'heroDriveFolderUrl',
           'heroStatsNumber', 'heroStatsTitle', 'heroStatsSubtitle',
           'catalogTitle', 'catalogSubtitle', 'howItWorksTitle', 'howItWorksSubtitle',
-          'howItWorksSteps', 'location', 'whatsappNumber', 'contactEmail',
-          'instagramUrl', 'footerDescription', 'footerCopyright', 'categories',
-          'notificationSound', 'announcementTitle', 'announcementMessage', 'announcementSentAt'
+          'howItWorksSteps', 'testimonialsTitle', 'location', 'whatsappNumber', 'contactEmail',
+          'instagramUrl', 'footerDescription', 'footerCopyright', 'footerDevLabel', 'footerDevName',
+          'categories', 'notificationSound', 'announcementTitle', 'announcementMessage', 'announcementSentAt',
+          'catalogInitialized', 'reviewsInitialized'
         ]) &&
         data.storeName is string && data.storeName.size() <= 100 &&
         data.location is string && data.location.size() <= 120 &&
         data.whatsappNumber is string && data.whatsappNumber.size() <= 30 &&
         data.contactEmail is string && data.contactEmail.size() <= 200 &&
+        (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 400000)) &&
+        (!('logoDisplayMode' in data) || (data.logoDisplayMode is string && data.logoDisplayMode in ['both', 'logo_only', 'text_only'])) &&
+        (!('logoHeight' in data) || (data.logoHeight is number && data.logoHeight >= 24 && data.logoHeight <= 120)) &&
+        (!('fontScale' in data) || (data.fontScale is number && data.fontScale >= 75 && data.fontScale <= 140)) &&
+        (!('brandTitleSize' in data) || (data.brandTitleSize is string && data.brandTitleSize in ['sm', 'md', 'lg', 'xl'])) &&
+        (!('heroTitleSize' in data) || (data.heroTitleSize is string && data.heroTitleSize in ['sm', 'md', 'lg', 'xl'])) &&
+        (!('heroDescSize' in data) || (data.heroDescSize is string && data.heroDescSize in ['sm', 'md', 'lg', 'xl'])) &&
+        (!('sectionTitleSize' in data) || (data.sectionTitleSize is string && data.sectionTitleSize in ['sm', 'md', 'lg', 'xl'])) &&
+        (!('cardTitleSize' in data) || (data.cardTitleSize is string && data.cardTitleSize in ['sm', 'md', 'lg', 'xl'])) &&
+        (!('cardDescSize' in data) || (data.cardDescSize is string && data.cardDescSize in ['sm', 'md', 'lg', 'xl'])) &&
         (!('heroImage' in data) || (data.heroImage is string && data.heroImage.size() <= 400000)) &&
         (!('heroImages' in data) || (data.heroImages is list && data.heroImages.size() <= 30)) &&
         (!('heroDriveFolderUrl' in data) || (data.heroDriveFolderUrl is string && data.heroDriveFolderUrl.size() <= 500)) &&
         (!('howItWorksSteps' in data) || (data.howItWorksSteps is list && data.howItWorksSteps.size() <= 8)) &&
+        (!('testimonialsTitle' in data) || (data.testimonialsTitle is string && data.testimonialsTitle.size() <= 120)) &&
+        (!('footerDevLabel' in data) || (data.footerDevLabel is string && data.footerDevLabel.size() <= 80)) &&
+        (!('footerDevName' in data) || (data.footerDevName is string && data.footerDevName.size() <= 80)) &&
         (!('categories' in data) || (data.categories is list && data.categories.size() <= 20)) &&
         (!('notificationSound' in data) || (data.notificationSound is string && data.notificationSound in ['chime', 'party', 'crystal', 'pop', 'bell', 'silent'])) &&
         (!('announcementTitle' in data) || (data.announcementTitle is string && data.announcementTitle.size() <= 100)) &&
         (!('announcementMessage' in data) || (data.announcementMessage is string && data.announcementMessage.size() <= 500)) &&
-        (!('announcementSentAt' in data) || (data.announcementSentAt is string && data.announcementSentAt.size() <= 64));
+        (!('announcementSentAt' in data) || (data.announcementSentAt is string && data.announcementSentAt.size() <= 64)) &&
+        (!('catalogInitialized' in data) || data.catalogInitialized is bool) &&
+        (!('reviewsInitialized' in data) || data.reviewsInitialized is bool);
     }
 
     function isValidOrder(data) {
       return data.keys().hasAll(['userId', 'customerName', 'customerEmail', 'items', 'total', 'status', 'createdAt']) &&
         data.keys().hasOnly([
-          'userId', 'customerName', 'customerEmail', 'customerPhone', 'notifyOnAccept',
+          'orderNumber', 'userId', 'customerName', 'customerEmail', 'customerPhone', 'notifyOnAccept',
           'paymentMethod', 'fulfillmentType', 'deliveryAddress',
           'items', 'total', 'eventDate', 'eventTime', 'eventEndTime', 'notes',
           'adminNotice', 'adminNoticeAt',
           'cancellationReason', 'cancellationRequestedAt', 'status', 'createdAt'
         ]) &&
+        (!('orderNumber' in data) || (data.orderNumber is string && data.orderNumber.size() >= 3 && data.orderNumber.size() <= 40)) &&
         data.userId is string && data.userId.size() <= 128 &&
         data.customerName is string && data.customerName.size() <= 120 &&
         data.customerEmail is string && data.customerEmail.size() <= 200 &&

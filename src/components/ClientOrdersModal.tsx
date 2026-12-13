@@ -20,13 +20,18 @@ import {
   AlertTriangle,
   Ban,
   MessageSquare,
+  Camera,
+  Hash,
+  ExternalLink,
 } from 'lucide-react';
 import { SavedOrder, OrderStatus } from '../types';
 import { getImageUrl } from '../utils/image';
+import { sanitizePhoneDigits } from '../utils/security';
 import {
   PAYMENT_METHOD_LABELS,
   FULFILLMENT_TYPE_LABELS,
   formatEventTimeRange,
+  getDisplayOrderNumber,
 } from '../services/firebaseService';
 
 interface ClientOrdersModalProps {
@@ -34,6 +39,7 @@ interface ClientOrdersModalProps {
   onClose: () => void;
   orders: SavedOrder[];
   storeLocation?: string;
+  whatsappNumber?: string;
   onReorder: (order: SavedOrder) => void;
   onDeleteOrder: (orderId: string) => void;
   onRequestCancellation: (order: SavedOrder, reason: string) => Promise<void>;
@@ -54,6 +60,7 @@ export default function ClientOrdersModal({
   onClose,
   orders,
   storeLocation = 'Araguaína - TO',
+  whatsappNumber,
   onReorder,
   onDeleteOrder,
   onRequestCancellation,
@@ -143,6 +150,17 @@ export default function ClientOrdersModal({
                   const canRequestCancellation =
                     order.status === 'sent_whatsapp' || order.status === 'confirmed';
                   const isCancelFormOpen = cancellingOrderId === order.id;
+                  const displayOrderNumber = getDisplayOrderNumber(order);
+                  const photoItems = order.items.filter((i) => i.wantsPhoto);
+                  const adminPhoneDigits = sanitizePhoneDigits(whatsappNumber);
+                  const photoWhatsAppUrl =
+                    adminPhoneDigits && photoItems.length > 0
+                      ? `https://wa.me/${adminPhoneDigits}?text=${encodeURIComponent(
+                          `Olá! Segue a foto personalizada para o meu pedido *${displayOrderNumber}* (${order.customerName}):\n${photoItems
+                            .map((i) => `• ${i.quantity}x ${i.name}`)
+                            .join('\n')}${order.eventDate ? `\nData desejada: ${order.eventDate}` : ''}`
+                        )}`
+                      : '';
 
                   return (
                     <div
@@ -159,7 +177,11 @@ export default function ClientOrdersModal({
                     >
                       <div className="flex flex-wrap justify-between items-start gap-2">
                         <div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider bg-gray-900 text-white tabular-nums">
+                              <Hash size={10} />
+                              {displayOrderNumber}
+                            </span>
                             <span
                               className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider ${badge.className}`}
                             >
@@ -208,7 +230,11 @@ export default function ClientOrdersModal({
                             Seu pedido foi <strong>ACEITO</strong>!{' '}
                             {order.fulfillmentType === 'delivery'
                               ? `Entrega combinada para: ${order.deliveryAddress || 'seu endereço'}.`
-                              : `Retirada no local (${storeLocation}) na data e horário marcados.`}
+                              : `Retirada no local (${storeLocation}) na data ${order.eventDate || 'combinada'}${
+                                  order.eventTime || order.eventEndTime
+                                    ? ` (${formatEventTimeRange(order.eventTime, order.eventEndTime)})`
+                                    : ''
+                                }.`}
                           </span>
                         </div>
                       )}
@@ -271,29 +297,72 @@ export default function ClientOrdersModal({
                         {order.items.map((item) => (
                           <div
                             key={item.id}
-                            className="flex items-center gap-3 bg-white p-2.5 rounded-2xl border border-gray-100"
+                            className="bg-white p-2.5 rounded-2xl border border-gray-100 space-y-2"
                           >
-                            <img
-                              src={getImageUrl(item.image)}
-                              alt={item.name}
-                              className="w-12 h-12 rounded-xl object-cover shrink-0 bg-gray-50"
-                            />
-                            <div className="flex-1 min-w-0">
-                              <p className="text-xs font-bold text-gray-900 truncate">{item.name}</p>
-                              <p className="text-[11px] text-gray-500">
-                                {item.quantity}x R${' '}
-                                {item.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                              </p>
+                            <div className="flex items-center gap-3">
+                              <img
+                                src={getImageUrl(item.image)}
+                                alt={item.name}
+                                className="w-12 h-12 rounded-xl object-cover shrink-0 bg-gray-50"
+                              />
+                              <div className="flex-1 min-w-0">
+                                <p className="text-xs font-bold text-gray-900 truncate">{item.name}</p>
+                                <p className="text-[11px] text-gray-500">
+                                  {item.quantity}x R${' '}
+                                  {item.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                </p>
+                              </div>
+                              <span className="text-xs font-black text-gray-900">
+                                R${' '}
+                                {(item.price * item.quantity).toLocaleString('pt-BR', {
+                                  minimumFractionDigits: 2,
+                                })}
+                              </span>
                             </div>
-                            <span className="text-xs font-black text-gray-900">
-                              R${' '}
-                              {(item.price * item.quantity).toLocaleString('pt-BR', {
-                                minimumFractionDigits: 2,
-                              })}
-                            </span>
+                            {(item.itemNotes || item.wantsPhoto) && (
+                              <div className="pt-1.5 border-t border-gray-100 flex flex-wrap items-center gap-2 text-[11px]">
+                                {item.itemNotes && (
+                                  <span className="text-gray-600 bg-gray-50 px-2.5 py-1 rounded-lg">
+                                    <strong>Como deseja:</strong> {item.itemNotes}
+                                  </span>
+                                )}
+                                {item.wantsPhoto && (
+                                  <span className="inline-flex items-center gap-1 bg-pink-50 text-pink-700 border border-pink-200 px-2.5 py-1 rounded-lg font-bold">
+                                    <Camera size={11} />
+                                    Foto personalizada (WhatsApp)
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
                         ))}
                       </div>
+
+                      {photoItems.length > 0 && (
+                        <div className="p-3.5 rounded-2xl bg-pink-50/80 border border-pink-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="text-[11px] text-pink-950 space-y-0.5">
+                            <p className="font-bold flex items-center gap-1.5 text-pink-700">
+                              <Camera size={13} />
+                              Envio de foto personalizada · Pedido {displayOrderNumber}
+                            </p>
+                            <p className="leading-relaxed">
+                              Caso ainda não tenha enviado, encaminhe a foto pelo WhatsApp do Fale Conosco informando o número{' '}
+                              <strong>{displayOrderNumber}</strong>.
+                            </p>
+                          </div>
+                          {photoWhatsAppUrl && (
+                            <a
+                              href={photoWhatsAppUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="shrink-0 inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-[11px] font-bold transition-colors"
+                            >
+                              Enviar Foto no WhatsApp
+                              <ExternalLink size={12} />
+                            </a>
+                          )}
+                        </div>
+                      )}
 
                       {(paymentLabel || fulfillmentLabel || order.deliveryAddress || order.customerPhone) && (
                         <div className="grid sm:grid-cols-2 gap-2 text-[11px] text-gray-600 bg-white p-3 rounded-2xl border border-gray-100">

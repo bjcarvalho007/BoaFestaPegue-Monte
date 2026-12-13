@@ -41,6 +41,12 @@ import {
   Volume2,
   Send,
   Megaphone,
+  Type,
+  Image as ImageIcon,
+  Hash,
+  Camera,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import {
   Product,
@@ -51,6 +57,8 @@ import {
   UserProfile,
   HowItWorksStep,
   NotificationSoundId,
+  TextSizeOption,
+  LogoDisplayMode,
 } from '../types';
 import {
   DEFAULT_STORE_SETTINGS,
@@ -59,11 +67,13 @@ import {
   seedInitialProducts,
   saveStoreSettings,
   updateOrderStatus,
+  updateOrderDetailsByAdmin,
   sendOrderAdminNotice,
   deleteOrder,
   addReviewToFirestore,
   updateReviewInFirestore,
   deleteReviewFromFirestore,
+  updateUserProfileByAdmin,
   deleteUserProfileDoc,
   uploadKitImage,
   isAdminEmail,
@@ -71,6 +81,7 @@ import {
   normalizeProductStock,
   getReservedQuantityForSlot,
   formatEventTimeRange,
+  getDisplayOrderNumber,
   PAYMENT_METHOD_LABELS,
   FULFILLMENT_TYPE_LABELS,
 } from '../services/firebaseService';
@@ -105,6 +116,7 @@ interface AdminDashboardModalProps {
   users: UserProfile[];
   currentAdmin?: UserProfile | null;
   initialEditingProduct?: Product | null;
+  initialEditingReview?: Review | null;
   initialTab?: AdminTab;
 }
 
@@ -154,17 +166,20 @@ export default function AdminDashboardModal({
   users,
   currentAdmin,
   initialEditingProduct,
+  initialEditingReview,
   initialTab,
 }: AdminDashboardModalProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [isCreatingNew, setIsCreatingNew] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDeleteFormProduct, setConfirmDeleteFormProduct] = useState(false);
 
   const [productSearch, setProductSearch] = useState('');
   const [productCategoryFilter, setProductCategoryFilter] = useState('Todos');
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | OrderStatus>('all');
+  const [expandedCustomerKeys, setExpandedCustomerKeys] = useState<Record<string, boolean>>({});
   const [userSearch, setUserSearch] = useState('');
 
   const [settingsForm, setSettingsForm] = useState<StoreSettings>({
@@ -172,12 +187,21 @@ export default function AdminDashboardModal({
     ...storeSettings,
   });
   const [categoriesText, setCategoriesText] = useState(storeSettings.categories.join(', '));
+  const [newCategoryInput, setNewCategoryInput] = useState('');
 
   const [editingReview, setEditingReview] = useState<Review | null>(null);
   const [isCreatingReview, setIsCreatingReview] = useState(false);
+  const [confirmDeleteReviewId, setConfirmDeleteReviewId] = useState<string | null>(null);
+
+  const [editingOrder, setEditingOrder] = useState<SavedOrder | null>(null);
+  const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
+
+  const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
 
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [isTestingConnection, setIsTestingConnection] = useState(false);
   const [liveCheckErrors, setLiveCheckErrors] = useState<string[]>([]);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -201,10 +225,9 @@ export default function AdminDashboardModal({
     setSettingsForm({
       ...DEFAULT_STORE_SETTINGS,
       ...storeSettings,
-      howItWorksSteps:
-        storeSettings.howItWorksSteps && storeSettings.howItWorksSteps.length > 0
-          ? storeSettings.howItWorksSteps
-          : DEFAULT_STORE_SETTINGS.howItWorksSteps,
+      howItWorksSteps: Array.isArray(storeSettings.howItWorksSteps)
+        ? storeSettings.howItWorksSteps
+        : DEFAULT_STORE_SETTINGS.howItWorksSteps,
     });
     setCategoriesText(storeSettings.categories.join(', '));
     setStoreSoundDraft(storeSettings.notificationSound || 'chime');
@@ -216,16 +239,24 @@ export default function AdminDashboardModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    setConfirmDeleteFormProduct(false);
     if (initialEditingProduct) {
       setActiveTab('products');
       setEditingProduct({ ...initialEditingProduct });
+      setEditingReview(null);
       setIsCreatingNew(false);
+    } else if (initialEditingReview) {
+      setActiveTab('reviews');
+      setEditingReview({ ...initialEditingReview });
+      setEditingProduct(null);
+      setIsCreatingReview(false);
     } else if (initialTab) {
       setActiveTab(initialTab);
       setEditingProduct(null);
+      setEditingReview(null);
       setIsCreatingNew(false);
     }
-  }, [isOpen, initialEditingProduct, initialTab]);
+  }, [isOpen, initialEditingProduct, initialEditingReview, initialTab]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -258,6 +289,26 @@ export default function AdminDashboardModal({
     }
   };
 
+  const markCatalogInitialized = async () => {
+    if (!storeSettings.catalogInitialized) {
+      await saveStoreSettings({
+        ...storeSettings,
+        ...settingsForm,
+        catalogInitialized: true,
+      }).catch(() => {});
+    }
+  };
+
+  const markReviewsInitialized = async () => {
+    if (!storeSettings.reviewsInitialized) {
+      await saveStoreSettings({
+        ...storeSettings,
+        ...settingsForm,
+        reviewsInitialized: true,
+      }).catch(() => {});
+    }
+  };
+
   const ensureCatalogSeededBeforeEdit = async (excludeId?: string) => {
     if (!isUsingFallbackProducts) return;
     const toSeed = excludeId ? PRODUCTS.filter((p) => p.id !== excludeId) : PRODUCTS;
@@ -270,6 +321,7 @@ export default function AdminDashboardModal({
     setIsSaving(true);
     try {
       await seedInitialProducts(PRODUCTS);
+      await markCatalogInitialized();
       showToast('success', 'Catálogo inicial importado para o Firebase!');
     } catch {
       showToast('error', 'Erro ao salvar no Firestore. Publique as regras do arquivo firestore.rules no Firebase Console.');
@@ -292,7 +344,18 @@ export default function AdminDashboardModal({
     }
   };
 
-
+  const handleLogoUpload = async (file: File) => {
+    setIsUploadingLogo(true);
+    try {
+      const url = await uploadKitImage(file, 'store-logo');
+      setSettingsForm((prev) => ({ ...prev, logoUrl: url }));
+      showToast('success', 'Logo carregado! Clique em Publicar Alterações para salvar no site.');
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Erro ao processar a logo.');
+    } finally {
+      setIsUploadingLogo(false);
+    }
+  };
 
   const handleSaveProduct = async (e: FormEvent) => {
     e.preventDefault();
@@ -306,8 +369,10 @@ export default function AdminDashboardModal({
         id,
         image: editingProduct.image.trim() || 'regenerated_image_1777503586806.png',
       });
+      await markCatalogInitialized();
       setEditingProduct(null);
       setIsCreatingNew(false);
+      setConfirmDeleteFormProduct(false);
       showToast('success', 'Kit salvo com sucesso!');
     } catch {
       showToast('error', 'Permissão negada no Firestore. Publique as regras do arquivo firestore.rules no Firebase.');
@@ -321,7 +386,13 @@ export default function AdminDashboardModal({
     try {
       await ensureCatalogSeededBeforeEdit(productId);
       await deleteProduct(productId);
+      await markCatalogInitialized();
       setConfirmDeleteId(null);
+      setConfirmDeleteFormProduct(false);
+      if (editingProduct?.id === productId) {
+        setEditingProduct(null);
+        setIsCreatingNew(false);
+      }
       showToast('success', 'Kit removido do catálogo.');
     } catch {
       showToast('error', 'Erro ao excluir kit no Firestore.');
@@ -332,10 +403,60 @@ export default function AdminDashboardModal({
 
   const handleStepChange = (index: number, field: keyof HowItWorksStep, value: string) => {
     setSettingsForm((prev) => {
-      const steps = [...(prev.howItWorksSteps || DEFAULT_STORE_SETTINGS.howItWorksSteps || [])];
+      const base = Array.isArray(prev.howItWorksSteps)
+        ? prev.howItWorksSteps
+        : DEFAULT_STORE_SETTINGS.howItWorksSteps || [];
+      const steps = [...base];
       steps[index] = { ...steps[index], [field]: value };
       return { ...prev, howItWorksSteps: steps };
     });
+  };
+
+  const handleAddStep = () => {
+    setSettingsForm((prev) => {
+      const current = Array.isArray(prev.howItWorksSteps) ? prev.howItWorksSteps : [];
+      if (current.length >= 8) return prev;
+      const nextNum = String(current.length + 1).padStart(2, '0');
+      return {
+        ...prev,
+        howItWorksSteps: [
+          ...current,
+          { step: nextNum, title: 'Novo Passo', desc: 'Descreva esta etapa.' },
+        ],
+      };
+    });
+  };
+
+  const handleRemoveStep = (index: number) => {
+    setSettingsForm((prev) => {
+      const current = Array.isArray(prev.howItWorksSteps) ? prev.howItWorksSteps : [];
+      return {
+        ...prev,
+        howItWorksSteps: current.filter((_, idx) => idx !== index),
+      };
+    });
+  };
+
+  const handleAddCategoryChip = () => {
+    const clean = newCategoryInput.trim();
+    if (!clean) return;
+    const current = categoriesText
+      .split(',')
+      .map((c) => c.trim())
+      .filter(Boolean);
+    if (!current.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+      setCategoriesText([...current, clean].join(', '));
+    }
+    setNewCategoryInput('');
+  };
+
+  const handleRemoveCategoryChip = (catToRemove: string) => {
+    const next = categoriesText
+      .split(',')
+      .map((c) => c.trim())
+      .filter((c) => c && c !== catToRemove);
+    if (!next.includes('Todos')) next.unshift('Todos');
+    setCategoriesText(next.join(', '));
   };
 
   const handleSaveSettings = async (e: FormEvent) => {
@@ -442,10 +563,11 @@ export default function AdminDashboardModal({
     }
     setIsSaving(true);
     try {
+      const orderLabel = getDisplayOrderNumber(order);
       await sendOrderAdminNotice(order.id, cleanMsg);
       void notifyUserViaPush({
         targetUserId: order.userId,
-        title: 'Novo Aviso sobre seu Pedido · Boa Festa',
+        title: `Aviso Pedido ${orderLabel} · Boa Festa`,
         body: cleanMsg,
         tag: `boa-festa-order-notice-${order.id}`,
       });
@@ -461,33 +583,34 @@ export default function AdminDashboardModal({
 
   const handleUpdateOrderStatus = async (order: SavedOrder, status: OrderStatus) => {
     try {
+      const orderLabel = getDisplayOrderNumber(order);
       await updateOrderStatus(order, status);
       if (status === 'confirmed') {
         void notifyUserViaPush({
           targetUserId: order.userId,
-          title: 'Pedido Aceito! · Boa Festa',
-          body: `Boa notícia, ${order.customerName.split(' ')[0]}! Sua reserva foi aceita pelo administrador.`,
+          title: `Pedido ${orderLabel} Aceito! · Boa Festa`,
+          body: `Boa notícia, ${order.customerName.split(' ')[0]}! Sua reserva (${orderLabel}) foi aceita pelo administrador.`,
           tag: 'boa-festa-order-confirmed',
         });
       } else if (status === 'cancelled') {
         void notifyUserViaPush({
           targetUserId: order.userId,
-          title: 'Pedido Cancelado · Boa Festa',
-          body: 'Seu pedido de cancelamento foi aprovado pelo administrador.',
+          title: `Pedido ${orderLabel} Cancelado · Boa Festa`,
+          body: `Seu pedido de cancelamento (${orderLabel}) foi aprovado pelo administrador.`,
           tag: 'boa-festa-order-cancelled',
         });
       } else if (status === 'rejected') {
         void notifyUserViaPush({
           targetUserId: order.userId,
-          title: 'Horário Indisponível · Boa Festa',
-          body: 'Um dos seus pedidos ficou indisponível neste horário. Confira os detalhes no app.',
+          title: `Pedido ${orderLabel} Indisponível · Boa Festa`,
+          body: `Seu pedido ${orderLabel} ficou indisponível para a data escolhida. Confira os detalhes no app.`,
           tag: 'boa-festa-order-rejected',
         });
       } else if (status === 'completed') {
         void notifyUserViaPush({
           targetUserId: order.userId,
-          title: 'Pedido Concluído · Boa Festa',
-          body: 'Seu pedido foi marcado como concluído. Obrigado por celebrar com a Boa Festa!',
+          title: `Pedido ${orderLabel} Concluído · Boa Festa`,
+          body: `Seu pedido ${orderLabel} foi marcado como concluído. Obrigado por celebrar com a Boa Festa!`,
           tag: 'boa-festa-order-completed',
         });
       }
@@ -510,9 +633,36 @@ export default function AdminDashboardModal({
   const handleDeleteOrder = async (orderId: string) => {
     try {
       await deleteOrder(orderId);
+      setConfirmDeleteOrderId(null);
+      if (editingOrder?.id === orderId) setEditingOrder(null);
       showToast('success', 'Pedido removido.');
     } catch {
       showToast('error', 'Erro ao remover pedido.');
+    }
+  };
+
+  const handleSaveEditedOrder = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingOrder) return;
+    setIsSaving(true);
+    try {
+      await updateOrderDetailsByAdmin(editingOrder, {
+        customerName: editingOrder.customerName,
+        customerPhone: editingOrder.customerPhone,
+        eventDate: editingOrder.eventDate,
+        eventTime: editingOrder.eventTime,
+        eventEndTime: editingOrder.eventEndTime,
+        deliveryAddress: editingOrder.deliveryAddress,
+        total: editingOrder.total,
+        notes: editingOrder.notes,
+        status: editingOrder.status,
+      });
+      setEditingOrder(null);
+      showToast('success', 'Dados do pedido atualizados!');
+    } catch {
+      showToast('error', 'Erro ao atualizar dados do pedido.');
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -541,6 +691,7 @@ export default function AdminDashboardModal({
         });
         showToast('success', 'Depoimento atualizado!');
       }
+      await markReviewsInitialized();
       setEditingReview(null);
       setIsCreatingReview(false);
     } catch {
@@ -553,15 +704,34 @@ export default function AdminDashboardModal({
   const handleDeleteReview = async (reviewId: string) => {
     try {
       await deleteReviewFromFirestore(reviewId);
+      await markReviewsInitialized();
+      setConfirmDeleteReviewId(null);
       showToast('success', 'Depoimento removido.');
     } catch {
       showToast('error', 'Erro ao remover depoimento.');
     }
   };
 
+  const handleSaveEditedUser = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    setIsSaving(true);
+    try {
+      await updateUserProfileByAdmin(editingUser);
+      setEditingUser(null);
+      showToast('success', 'Cadastro do usuário atualizado!');
+    } catch {
+      showToast('error', 'Erro ao atualizar usuário no Firestore.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const handleDeleteUserDoc = async (uid: string) => {
     try {
       await deleteUserProfileDoc(uid);
+      setConfirmDeleteUserId(null);
+      if (editingUser?.uid === uid) setEditingUser(null);
       showToast('success', 'Registro do usuário removido do banco.');
     } catch {
       showToast('error', 'Erro ao remover usuário.');
@@ -569,7 +739,13 @@ export default function AdminDashboardModal({
   };
 
   const availableCategories = storeSettings.categories.filter((c) => c !== 'Todos');
-  const howItWorksSteps = settingsForm.howItWorksSteps || DEFAULT_STORE_SETTINGS.howItWorksSteps || [];
+  const parsedCategoryChips = categoriesText
+    .split(',')
+    .map((c) => c.trim())
+    .filter(Boolean);
+  const howItWorksSteps = Array.isArray(settingsForm.howItWorksSteps)
+    ? settingsForm.howItWorksSteps
+    : DEFAULT_STORE_SETTINGS.howItWorksSteps || [];
 
   const filteredAdminProducts = useMemo(() => {
     return products.filter((p) => {
@@ -582,16 +758,90 @@ export default function AdminDashboardModal({
   }, [products, productCategoryFilter, productSearch]);
 
   const filteredAdminOrders = useMemo(() => {
+    const q = orderSearch.trim().toLowerCase();
     return orders.filter((o) => {
       const matchesStatus = orderStatusFilter === 'all' || o.status === orderStatusFilter;
-      const q = orderSearch.trim().toLowerCase();
+      if (!q) return matchesStatus;
+      const displayNum = getDisplayOrderNumber(o).toLowerCase();
       const matchesQuery =
-        !q ||
+        displayNum.includes(q) ||
+        (o.orderNumber || '').toLowerCase().includes(q) ||
+        o.id.toLowerCase().includes(q) ||
         o.customerName.toLowerCase().includes(q) ||
-        o.customerEmail.toLowerCase().includes(q);
+        o.customerEmail.toLowerCase().includes(q) ||
+        (o.customerPhone || '').toLowerCase().includes(q) ||
+        o.items.some(
+          (item) =>
+            item.name.toLowerCase().includes(q) ||
+            (item.itemNotes || '').toLowerCase().includes(q)
+        );
       return matchesStatus && matchesQuery;
     });
   }, [orders, orderStatusFilter, orderSearch]);
+
+  const groupedAdminOrders = useMemo(() => {
+    const groupsMap = new Map<
+      string,
+      {
+        customerKey: string;
+        customerName: string;
+        customerEmail: string;
+        customerPhone?: string;
+        orders: SavedOrder[];
+        totalValue: number;
+        pendingCount: number;
+        cancelReqCount: number;
+        hasPhotoRequest: boolean;
+        latestCreatedAt: string;
+      }
+    >();
+
+    for (const order of filteredAdminOrders) {
+      const key =
+        order.userId ||
+        (order.customerEmail ? order.customerEmail.trim().toLowerCase() : '') ||
+        order.id;
+      const existing = groupsMap.get(key);
+      const isPending = order.status === 'sent_whatsapp' ? 1 : 0;
+      const isCancel = order.status === 'cancel_requested' ? 1 : 0;
+      const orderHasPhoto = order.items.some((item) => Boolean(item.wantsPhoto));
+
+      if (!existing) {
+        groupsMap.set(key, {
+          customerKey: key,
+          customerName: order.customerName,
+          customerEmail: order.customerEmail,
+          customerPhone: order.customerPhone,
+          orders: [order],
+          totalValue: Number(order.total) || 0,
+          pendingCount: isPending,
+          cancelReqCount: isCancel,
+          hasPhotoRequest: orderHasPhoto,
+          latestCreatedAt: order.createdAt,
+        });
+      } else {
+        existing.orders.push(order);
+        existing.totalValue += Number(order.total) || 0;
+        existing.pendingCount += isPending;
+        existing.cancelReqCount += isCancel;
+        if (orderHasPhoto) existing.hasPhotoRequest = true;
+        if (!existing.customerPhone && order.customerPhone) {
+          existing.customerPhone = order.customerPhone;
+        }
+        if (order.createdAt > existing.latestCreatedAt) {
+          existing.latestCreatedAt = order.createdAt;
+          if (order.customerName) existing.customerName = order.customerName;
+        }
+      }
+    }
+
+    return Array.from(groupsMap.values()).sort((a, b) => {
+      const aUrgent = a.cancelReqCount + a.pendingCount > 0 ? 1 : 0;
+      const bUrgent = b.cancelReqCount + b.pendingCount > 0 ? 1 : 0;
+      if (aUrgent !== bUrgent) return bUrgent - aUrgent;
+      return b.latestCreatedAt.localeCompare(a.latestCreatedAt);
+    });
+  }, [filteredAdminOrders]);
 
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
@@ -1014,13 +1264,19 @@ export default function AdminDashboardModal({
                                 className="py-3 flex flex-wrap items-center justify-between gap-3"
                               >
                                 <div className="min-w-0">
-                                  <p className="text-sm font-semibold text-slate-900 truncate">
-                                    {order.customerName}
-                                  </p>
-                                  <p className="text-xs text-slate-500 tabular-nums">
+                                  <div className="flex items-center gap-2">
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] font-black bg-slate-900 text-white px-2 py-0.5 rounded-md tabular-nums shrink-0">
+                                      <Hash size={10} />
+                                      {getDisplayOrderNumber(order)}
+                                    </span>
+                                    <p className="text-sm font-semibold text-slate-900 truncate">
+                                      {order.customerName}
+                                    </p>
+                                  </div>
+                                  <p className="text-xs text-slate-500 tabular-nums mt-0.5">
                                     {order.items.length} kit(s) ·{' '}
                                     {order.eventDate
-                                      ? `Festa: ${order.eventDate}${
+                                      ? `Data: ${order.eventDate}${
                                           formatEventTimeRange(order.eventTime, order.eventEndTime)
                                             ? ` (${formatEventTimeRange(order.eventTime, order.eventEndTime)})`
                                             : ''
@@ -1448,25 +1704,61 @@ export default function AdminDashboardModal({
                           </div>
                         </div>
 
-                        <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingProduct(null);
-                              setIsCreatingNew(false);
-                            }}
-                            className="px-5 py-2.5 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
-                          >
-                            Cancelar
-                          </button>
-                          <button
-                            type="submit"
-                            disabled={isSaving || isUploadingImage}
-                            className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-6 py-2.5 rounded-xl text-xs font-bold disabled:opacity-60"
-                          >
-                            <Save size={15} />
-                            {isSaving ? 'Salvando...' : 'Salvar Kit'}
-                          </button>
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
+                          <div>
+                            {!isCreatingNew && (
+                              confirmDeleteFormProduct ? (
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={isSaving}
+                                    onClick={() => void handleDeleteProduct(editingProduct.id)}
+                                    className="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold"
+                                  >
+                                    <Trash2 size={14} />
+                                    Confirmar Exclusão
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteFormProduct(false)}
+                                    className="px-3 py-2 text-xs font-semibold text-slate-500 hover:text-slate-800"
+                                  >
+                                    Cancelar
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteFormProduct(true)}
+                                  className="inline-flex items-center gap-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-4 py-2.5 rounded-xl text-xs font-bold transition-colors"
+                                >
+                                  <Trash2 size={14} />
+                                  Excluir Kit
+                                </button>
+                              )
+                            )}
+                          </div>
+                          <div className="flex gap-3">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingProduct(null);
+                                setIsCreatingNew(false);
+                                setConfirmDeleteFormProduct(false);
+                              }}
+                              className="px-5 py-2.5 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={isSaving || isUploadingImage}
+                              className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-6 py-2.5 rounded-xl text-xs font-bold disabled:opacity-60"
+                            >
+                              <Save size={15} />
+                              {isSaving ? 'Salvando...' : 'Salvar Kit'}
+                            </button>
+                          </div>
                         </div>
                       </form>
                     ) : (
@@ -1786,149 +2078,358 @@ export default function AdminDashboardModal({
                 {activeTab === 'store' && (
                   <form onSubmit={(e) => void handleSaveSettings(e)} className="space-y-6">
                     <div className="grid lg:grid-cols-2 gap-6">
-                      <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
-                        <h3 className="text-sm font-bold text-slate-900 pb-2 border-b border-slate-100">
-                          Identidade &amp; Capa Principal
-                        </h3>
-                        <div className="grid sm:grid-cols-3 gap-3">
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-600 mb-1">
-                              Nome da Loja
-                            </label>
-                            <input
-                              type="text"
-                              required
-                              value={settingsForm.storeName}
-                              onChange={(e) => setSettingsForm({ ...settingsForm, storeName: e.target.value })}
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
-                            />
+                      <div className="space-y-6">
+                        <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
+                          <h3 className="text-sm font-bold text-slate-900 pb-2 border-b border-slate-100 flex items-center gap-2">
+                            <ImageIcon size={16} className="text-pink-500" />
+                            Logo do App &amp; Identidade Visual
+                          </h3>
+                          <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center">
+                            <div className="w-28 h-20 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-center overflow-hidden p-2 shrink-0">
+                              {settingsForm.logoUrl ? (
+                                <img
+                                  src={getImageUrl(settingsForm.logoUrl)}
+                                  alt="Prévia da logo"
+                                  className="max-w-full max-h-full object-contain"
+                                  referrerPolicy="no-referrer"
+                                />
+                              ) : (
+                                <span className="text-[11px] text-slate-400 text-center">Sem logo</span>
+                              )}
+                            </div>
+                            <div className="flex-1 w-full space-y-2">
+                              <div className="flex flex-wrap gap-2">
+                                <label className="inline-flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors">
+                                  <Upload size={13} />
+                                  {isUploadingLogo ? 'Enviando logo...' : 'Subir Logo do Aparelho'}
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    disabled={isUploadingLogo}
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      if (file) void handleLogoUpload(file);
+                                    }}
+                                  />
+                                </label>
+                                {settingsForm.logoUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSettingsForm({ ...settingsForm, logoUrl: '' })}
+                                    className="inline-flex items-center gap-1 bg-red-50 hover:bg-red-100 text-red-700 px-3 py-2 rounded-xl text-xs font-bold transition-colors"
+                                  >
+                                    <Trash2 size={13} />
+                                    Remover Logo
+                                  </button>
+                                )}
+                              </div>
+                              <input
+                                type="text"
+                                value={settingsForm.logoUrl || ''}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, logoUrl: e.target.value })}
+                                placeholder="Ou cole o link da imagem / Google Drive da logo..."
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs outline-none focus:border-pink-400"
+                              />
+                            </div>
                           </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-600 mb-1">
-                              Subtítulo
-                            </label>
-                            <input
-                              type="text"
-                              value={settingsForm.storeSubtitle}
-                              onChange={(e) => setSettingsForm({ ...settingsForm, storeSubtitle: e.target.value })}
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-600 mb-1">
-                              Selo Superior
-                            </label>
-                            <input
-                              type="text"
-                              value={settingsForm.heroBadge}
-                              onChange={(e) => setSettingsForm({ ...settingsForm, heroBadge: e.target.value })}
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
-                            />
+
+                          <div className="grid sm:grid-cols-2 gap-3 pt-1">
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Exibição no Topo
+                              </label>
+                              <div className="grid grid-cols-3 gap-1.5">
+                                {(
+                                  [
+                                    { id: 'both', label: 'Logo + Texto' },
+                                    { id: 'logo_only', label: 'Só Logo' },
+                                    { id: 'text_only', label: 'Só Texto' },
+                                  ] as { id: LogoDisplayMode; label: string }[]
+                                ).map((opt) => (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() =>
+                                      setSettingsForm({ ...settingsForm, logoDisplayMode: opt.id })
+                                    }
+                                    className={`py-2 px-2 rounded-xl text-[11px] font-bold border transition-colors ${
+                                      (settingsForm.logoDisplayMode || 'both') === opt.id
+                                        ? 'bg-slate-900 text-white border-slate-900'
+                                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="flex items-center justify-between text-xs font-semibold text-slate-600 mb-1">
+                                <span>Altura da Logo</span>
+                                <span className="font-bold text-slate-900 tabular-nums">
+                                  {settingsForm.logoHeight || 44}px
+                                </span>
+                              </label>
+                              <input
+                                type="range"
+                                min={24}
+                                max={100}
+                                step={2}
+                                value={settingsForm.logoHeight || 44}
+                                onChange={(e) =>
+                                  setSettingsForm({
+                                    ...settingsForm,
+                                    logoHeight: Number(e.target.value),
+                                  })
+                                }
+                                className="w-full accent-pink-500 mt-1.5"
+                              />
+                            </div>
                           </div>
                         </div>
 
-                        <div className="grid sm:grid-cols-3 gap-3">
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-600 mb-1">
-                              Título Linha 1
-                            </label>
+                        <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
+                          <h3 className="text-sm font-bold text-slate-900 pb-2 border-b border-slate-100 flex items-center gap-2">
+                            <Type size={16} className="text-pink-500" />
+                            Tamanhos de Fontes do Sistema &amp; Textos
+                          </h3>
+                          <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-slate-800">
+                                Escala Geral do Sistema
+                              </span>
+                              <span className="text-xs font-black text-pink-600 tabular-nums">
+                                {settingsForm.fontScale || 100}%
+                              </span>
+                            </div>
                             <input
-                              type="text"
-                              value={settingsForm.heroTitleLine1}
-                              onChange={(e) => setSettingsForm({ ...settingsForm, heroTitleLine1: e.target.value })}
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-600 mb-1">
-                              Título Linha 2
-                            </label>
-                            <input
-                              type="text"
-                              value={settingsForm.heroTitleLine2}
-                              onChange={(e) => setSettingsForm({ ...settingsForm, heroTitleLine2: e.target.value })}
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-600 mb-1">
-                              Destaque Rosa
-                            </label>
-                            <input
-                              type="text"
-                              value={settingsForm.heroTitleHighlight}
+                              type="range"
+                              min={85}
+                              max={130}
+                              step={5}
+                              value={settingsForm.fontScale || 100}
                               onChange={(e) =>
-                                setSettingsForm({ ...settingsForm, heroTitleHighlight: e.target.value })
+                                setSettingsForm({
+                                  ...settingsForm,
+                                  fontScale: Number(e.target.value),
+                                })
                               }
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
+                              className="w-full accent-pink-500"
                             />
+                            <div className="flex flex-wrap gap-1.5">
+                              {[90, 100, 110, 120].map((pct) => (
+                                <button
+                                  key={pct}
+                                  type="button"
+                                  onClick={() =>
+                                    setSettingsForm({ ...settingsForm, fontScale: pct })
+                                  }
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                                    (settingsForm.fontScale || 100) === pct
+                                      ? 'bg-pink-500 text-white border-pink-500'
+                                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {pct === 100 ? '100% (Padrão)' : `${pct}%`}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="grid sm:grid-cols-2 gap-3">
+                            {(
+                              [
+                                { key: 'brandTitleSize', label: 'Nome da Loja (Topo)' },
+                                { key: 'heroTitleSize', label: 'Título Principal (Capa)' },
+                                { key: 'heroDescSize', label: 'Texto de Apresentação' },
+                                { key: 'sectionTitleSize', label: 'Títulos das Seções' },
+                                { key: 'cardTitleSize', label: 'Título dos Kits' },
+                                { key: 'cardDescSize', label: 'Descrição dos Kits' },
+                              ] as { key: keyof StoreSettings; label: string }[]
+                            ).map((field) => {
+                              const currentVal = (settingsForm[field.key] as TextSizeOption) || 'md';
+                              return (
+                                <div key={field.key}>
+                                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                    {field.label}
+                                  </label>
+                                  <div className="grid grid-cols-4 gap-1">
+                                    {(
+                                      [
+                                        { id: 'sm', label: 'P' },
+                                        { id: 'md', label: 'M' },
+                                        { id: 'lg', label: 'G' },
+                                        { id: 'xl', label: 'GG' },
+                                      ] as { id: TextSizeOption; label: string }[]
+                                    ).map((sz) => (
+                                      <button
+                                        key={sz.id}
+                                        type="button"
+                                        onClick={() =>
+                                          setSettingsForm({ ...settingsForm, [field.key]: sz.id })
+                                        }
+                                        className={`py-1.5 rounded-lg text-[11px] font-bold border transition-colors ${
+                                          currentVal === sz.id
+                                            ? 'bg-slate-900 text-white border-slate-900'
+                                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                        }`}
+                                      >
+                                        {sz.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
 
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-600 mb-1">
-                            Texto de Apresentação
-                          </label>
-                          <textarea
-                            rows={2}
-                            value={settingsForm.heroDescription}
-                            onChange={(e) => setSettingsForm({ ...settingsForm, heroDescription: e.target.value })}
-                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400 resize-none"
-                          />
-                        </div>
+                        <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
+                          <h3 className="text-sm font-bold text-slate-900 pb-2 border-b border-slate-100">
+                            Identidade &amp; Capa Principal
+                          </h3>
+                          <div className="grid sm:grid-cols-3 gap-3">
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Nome da Loja
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                value={settingsForm.storeName}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, storeName: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Subtítulo
+                              </label>
+                              <input
+                                type="text"
+                                value={settingsForm.storeSubtitle}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, storeSubtitle: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Selo Superior
+                              </label>
+                              <input
+                                type="text"
+                                value={settingsForm.heroBadge}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, heroBadge: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
+                              />
+                            </div>
+                          </div>
 
-                        <div className="bg-pink-50/70 p-4 rounded-xl border border-pink-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                          <div className="space-y-1">
-                            <p className="text-xs font-bold text-slate-900">
-                              Carrossel Automático dos Kits ({products.length} foto{products.length === 1 ? '' : 's'} no catálogo)
-                            </p>
-                            <p className="text-[11px] text-slate-600 leading-relaxed">
-                              A foto principal agora exibe automaticamente todos os kits cadastrados em{' '}
-                              <strong>Kits &amp; Fotos</strong>. Ao adicionar um novo kit ou colocar uma promoção, ela já aparece automaticamente no carrossel com clique direto para o carrinho.
-                            </p>
+                          <div className="grid sm:grid-cols-3 gap-3">
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Título Linha 1
+                              </label>
+                              <input
+                                type="text"
+                                value={settingsForm.heroTitleLine1}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, heroTitleLine1: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Título Linha 2
+                              </label>
+                              <input
+                                type="text"
+                                value={settingsForm.heroTitleLine2}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, heroTitleLine2: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Destaque Rosa
+                              </label>
+                              <input
+                                type="text"
+                                value={settingsForm.heroTitleHighlight}
+                                onChange={(e) =>
+                                  setSettingsForm({ ...settingsForm, heroTitleHighlight: e.target.value })
+                                }
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400"
+                              />
+                            </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab('products')}
-                            className="shrink-0 bg-slate-900 hover:bg-pink-600 text-white px-4 py-2 rounded-xl text-xs font-bold transition-colors"
-                          >
-                            Gerenciar Kits
-                          </button>
-                        </div>
 
-                        <div className="grid sm:grid-cols-3 gap-3">
                           <div>
                             <label className="block text-xs font-semibold text-slate-600 mb-1">
-                              Selo (Número)
+                              Texto de Apresentação
                             </label>
-                            <input
-                              type="text"
-                              value={settingsForm.heroStatsNumber || ''}
-                              onChange={(e) => setSettingsForm({ ...settingsForm, heroStatsNumber: e.target.value })}
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                            <textarea
+                              rows={2}
+                              value={settingsForm.heroDescription}
+                              onChange={(e) => setSettingsForm({ ...settingsForm, heroDescription: e.target.value })}
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-pink-400 resize-none"
                             />
                           </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-600 mb-1">
-                              Selo (Título)
-                            </label>
-                            <input
-                              type="text"
-                              value={settingsForm.heroStatsTitle || ''}
-                              onChange={(e) => setSettingsForm({ ...settingsForm, heroStatsTitle: e.target.value })}
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
-                            />
+
+                          <div className="bg-pink-50/70 p-4 rounded-xl border border-pink-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="space-y-1">
+                              <p className="text-xs font-bold text-slate-900">
+                                Carrossel Automático dos Kits ({products.length} foto{products.length === 1 ? '' : 's'} no catálogo)
+                              </p>
+                              <p className="text-[11px] text-slate-600 leading-relaxed">
+                                A foto principal agora exibe automaticamente todos os kits cadastrados em{' '}
+                                <strong>Kits &amp; Fotos</strong>.
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('products')}
+                              className="shrink-0 bg-slate-900 hover:bg-pink-600 text-white px-4 py-2 rounded-xl text-xs font-bold transition-colors"
+                            >
+                              Gerenciar Kits
+                            </button>
                           </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-600 mb-1">
-                              Selo (Subtítulo)
-                            </label>
-                            <input
-                              type="text"
-                              value={settingsForm.heroStatsSubtitle || ''}
-                              onChange={(e) => setSettingsForm({ ...settingsForm, heroStatsSubtitle: e.target.value })}
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
-                            />
+
+                          <div className="grid sm:grid-cols-3 gap-3">
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Selo (Número)
+                              </label>
+                              <input
+                                type="text"
+                                value={settingsForm.heroStatsNumber || ''}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, heroStatsNumber: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Selo (Título)
+                              </label>
+                              <input
+                                type="text"
+                                value={settingsForm.heroStatsTitle || ''}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, heroStatsTitle: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Selo (Subtítulo)
+                              </label>
+                              <input
+                                type="text"
+                                value={settingsForm.heroStatsSubtitle || ''}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, heroStatsSubtitle: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                              />
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -1936,7 +2437,7 @@ export default function AdminDashboardModal({
                       <div className="space-y-6">
                         <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
                           <h3 className="text-sm font-bold text-slate-900 pb-2 border-b border-slate-100">
-                            Catálogo, Categorias &amp; Como Funciona
+                            Catálogo, Categorias, Depoimentos &amp; Como Funciona
                           </h3>
                           <div className="grid sm:grid-cols-2 gap-3">
                             <div>
@@ -1963,15 +2464,58 @@ export default function AdminDashboardModal({
                             </div>
                           </div>
 
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-600 mb-1">
-                              Categorias (separadas por vírgula)
+                          <div className="space-y-2">
+                            <label className="block text-xs font-semibold text-slate-600">
+                              Categorias do Catálogo
                             </label>
+                            <div className="flex flex-wrap gap-1.5">
+                              {parsedCategoryChips.map((cat) => (
+                                <span
+                                  key={cat}
+                                  className="inline-flex items-center gap-1.5 bg-slate-100 text-slate-800 px-3 py-1 rounded-full text-xs font-bold"
+                                >
+                                  {cat}
+                                  {cat !== 'Todos' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveCategoryChip(cat)}
+                                      className="text-slate-400 hover:text-red-600"
+                                      title={`Excluir categoria ${cat}`}
+                                    >
+                                      <X size={12} />
+                                    </button>
+                                  )}
+                                </span>
+                              ))}
+                            </div>
+                            <div className="flex gap-2">
+                              <input
+                                type="text"
+                                value={newCategoryInput}
+                                onChange={(e) => setNewCategoryInput(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleAddCategoryChip();
+                                  }
+                                }}
+                                placeholder="Nova categoria (ex: Neon)"
+                                className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs outline-none focus:border-pink-400"
+                              />
+                              <button
+                                type="button"
+                                onClick={handleAddCategoryChip}
+                                className="inline-flex items-center gap-1 bg-slate-900 text-white px-3.5 py-2 rounded-xl text-xs font-bold hover:bg-pink-600 transition-colors"
+                              >
+                                <Plus size={13} />
+                                Adicionar
+                              </button>
+                            </div>
                             <input
                               type="text"
                               value={categoriesText}
                               onChange={(e) => setCategoriesText(e.target.value)}
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-500 outline-none"
                             />
                           </div>
 
@@ -2000,37 +2544,74 @@ export default function AdminDashboardModal({
                             </div>
                           </div>
 
-                          <div className="grid sm:grid-cols-2 gap-3">
-                            {howItWorksSteps.map((step, idx) => (
-                              <div key={idx} className="bg-slate-50 p-3 rounded-xl border border-slate-200/80 space-y-2">
-                                <div className="flex gap-2">
-                                  <input
-                                    type="text"
-                                    value={step.step}
-                                    onChange={(e) => handleStepChange(idx, 'step', e.target.value)}
-                                    className="w-12 bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-center tabular-nums"
-                                  />
-                                  <input
-                                    type="text"
-                                    value={step.title}
-                                    onChange={(e) => handleStepChange(idx, 'title', e.target.value)}
-                                    className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-bold"
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-semibold text-slate-600">
+                                Passos ({howItWorksSteps.length}/8)
+                              </span>
+                              <button
+                                type="button"
+                                disabled={howItWorksSteps.length >= 8}
+                                onClick={handleAddStep}
+                                className="inline-flex items-center gap-1 text-xs font-bold text-pink-600 hover:text-pink-700 disabled:opacity-40"
+                              >
+                                <Plus size={13} />
+                                Adicionar Passo
+                              </button>
+                            </div>
+                            <div className="grid sm:grid-cols-2 gap-3">
+                              {howItWorksSteps.map((step, idx) => (
+                                <div key={idx} className="bg-slate-50 p-3 rounded-xl border border-slate-200/80 space-y-2">
+                                  <div className="flex gap-1.5 items-center">
+                                    <input
+                                      type="text"
+                                      value={step.step}
+                                      onChange={(e) => handleStepChange(idx, 'step', e.target.value)}
+                                      className="w-11 bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-center tabular-nums"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={step.title}
+                                      onChange={(e) => handleStepChange(idx, 'title', e.target.value)}
+                                      className="flex-1 min-w-0 bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-bold"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveStep(idx)}
+                                      className="p-1 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50"
+                                      title="Excluir passo"
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  </div>
+                                  <textarea
+                                    rows={2}
+                                    value={step.desc}
+                                    onChange={(e) => handleStepChange(idx, 'desc', e.target.value)}
+                                    className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs resize-none"
                                   />
                                 </div>
-                                <textarea
-                                  rows={2}
-                                  value={step.desc}
-                                  onChange={(e) => handleStepChange(idx, 'desc', e.target.value)}
-                                  className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs resize-none"
-                                />
-                              </div>
-                            ))}
+                              ))}
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">
+                              Título da Seção de Depoimentos
+                            </label>
+                            <input
+                              type="text"
+                              value={settingsForm.testimonialsTitle || ''}
+                              onChange={(e) => setSettingsForm({ ...settingsForm, testimonialsTitle: e.target.value })}
+                              placeholder="Ex: O que nossos clientes dizem"
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                            />
                           </div>
                         </div>
 
                         <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
                           <h3 className="text-sm font-bold text-slate-900 pb-2 border-b border-slate-100">
-                            Contato, Redes &amp; Rodapé
+                            Contato, Redes, Créditos &amp; Rodapé
                           </h3>
                           <div className="grid sm:grid-cols-2 gap-3">
                             <div>
@@ -2086,7 +2667,7 @@ export default function AdminDashboardModal({
                               </label>
                               <input
                                 type="text"
-                                value={settingsForm.footerDescription || ''}
+                                value={settingsForm.footerDescription ?? ''}
                                 onChange={(e) => setSettingsForm({ ...settingsForm, footerDescription: e.target.value })}
                                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
                               />
@@ -2097,8 +2678,30 @@ export default function AdminDashboardModal({
                               </label>
                               <input
                                 type="text"
-                                value={settingsForm.footerCopyright || ''}
+                                value={settingsForm.footerCopyright ?? ''}
                                 onChange={(e) => setSettingsForm({ ...settingsForm, footerCopyright: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Rótulo Crédito (ex: PROJETO BY)
+                              </label>
+                              <input
+                                type="text"
+                                value={settingsForm.footerDevLabel ?? ''}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, footerDevLabel: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Assinatura Crédito (ex: B.J.C)
+                              </label>
+                              <input
+                                type="text"
+                                value={settingsForm.footerDevName ?? ''}
+                                onChange={(e) => setSettingsForm({ ...settingsForm, footerDevName: e.target.value })}
                                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm outline-none"
                               />
                             </div>
@@ -2109,12 +2712,12 @@ export default function AdminDashboardModal({
 
                     <div className="sticky bottom-0 bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl p-4 flex items-center justify-between gap-4 shadow-sm">
                       <p className="text-xs text-slate-500">
-                        As alterações publicadas atualizam imediatamente para todos os visitantes.
+                        As alterações publicadas atualizam imediatamente para todos os visitantes e ficam salvas na abertura do site.
                       </p>
                       <button
                         type="submit"
-                        disabled={isSaving}
-                        className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-6 py-3 rounded-xl text-xs font-bold whitespace-nowrap"
+                        disabled={isSaving || isUploadingLogo}
+                        className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-6 py-3 rounded-xl text-xs font-bold whitespace-nowrap disabled:opacity-60"
                       >
                         <Save size={15} />
                         {isSaving ? 'Salvando...' : 'Publicar Alterações'}
@@ -2126,16 +2729,58 @@ export default function AdminDashboardModal({
                 {/* ORDERS TAB */}
                 {activeTab === 'orders' && (
                   <div className="space-y-4">
-                    <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                      <div className="relative flex-1 max-w-md">
-                        <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                        <input
-                          type="text"
-                          value={orderSearch}
-                          onChange={(e) => setOrderSearch(e.target.value)}
-                          placeholder="Buscar pedido por cliente ou e-mail..."
-                          className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2 text-sm outline-none focus:border-pink-400"
-                        />
+                    <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                        <div className="relative flex-1 max-w-lg">
+                          <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                          <input
+                            type="text"
+                            value={orderSearch}
+                            onChange={(e) => setOrderSearch(e.target.value)}
+                            placeholder="Buscar por nº do pedido (ex: BF-...), cliente, e-mail ou produto..."
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-8 py-2 text-sm outline-none focus:border-pink-400"
+                          />
+                          {orderSearch && (
+                            <button
+                              type="button"
+                              onClick={() => setOrderSearch('')}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                              title="Limpar busca"
+                            >
+                              <X size={14} />
+                            </button>
+                          )}
+                        </div>
+                        {groupedAdminOrders.length > 0 && (
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="text-slate-500 font-medium">
+                              {groupedAdminOrders.length} cliente{groupedAdminOrders.length === 1 ? '' : 's'} ·{' '}
+                              {filteredAdminOrders.length} pedido{filteredAdminOrders.length === 1 ? '' : 's'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const allOpen = groupedAdminOrders.every(
+                                  (g) => expandedCustomerKeys[g.customerKey]
+                                );
+                                if (allOpen) {
+                                  setExpandedCustomerKeys({});
+                                } else {
+                                  const next: Record<string, boolean> = {};
+                                  groupedAdminOrders.forEach((g) => {
+                                    next[g.customerKey] = true;
+                                  });
+                                  setExpandedCustomerKeys(next);
+                                }
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold"
+                            >
+                              {groupedAdminOrders.every((g) => expandedCustomerKeys[g.customerKey])
+                                ? 'Recolher todos'
+                                : 'Expandir todos'}
+                            </button>
+                          </div>
+                        )}
                       </div>
                       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                         {[
@@ -2164,131 +2809,248 @@ export default function AdminDashboardModal({
                       </div>
                     </div>
 
-                    {filteredAdminOrders.length === 0 ? (
+                    {groupedAdminOrders.length === 0 ? (
                       <div className="bg-white border border-slate-200 rounded-2xl py-16 text-center text-slate-400">
                         <ShoppingBag size={40} className="mx-auto mb-3 opacity-40" />
                         <p className="font-medium text-sm">Nenhum pedido encontrado para este filtro.</p>
                       </div>
                     ) : (
                       <div className="grid gap-4">
-                        {filteredAdminOrders.map((order) => {
-                          const phoneDigits = sanitizePhoneDigits(order.customerPhone);
-                          const isPendingApproval = order.status === 'sent_whatsapp';
-                          const isCancelRequested = order.status === 'cancel_requested';
-                          const isCancelled = order.status === 'cancelled';
-                          const paymentLabel = order.paymentMethod
-                            ? PAYMENT_METHOD_LABELS[order.paymentMethod]
-                            : null;
-                          const fulfillmentLabel = order.fulfillmentType
-                            ? FULFILLMENT_TYPE_LABELS[order.fulfillmentType]
-                            : null;
-                          const timeRangeText = formatEventTimeRange(
-                            order.eventTime,
-                            order.eventEndTime
-                          );
-                          const hasSlotConflict = Boolean(
-                            order.eventDate &&
-                              (order.status === 'sent_whatsapp' || order.status === 'saved') &&
-                              order.items.some((item) => {
-                                const prod = products.find((p) => p.id === item.id);
-                                const stock = normalizeProductStock(prod?.stock ?? item.stock);
-                                const allowSameDay =
-                                  (prod?.allowSameDayMultiple ?? item.allowSameDayMultiple) !==
-                                  false;
-                                const reservedOthers = getReservedQuantityForSlot(
-                                  activeOrderSlots,
-                                  item.id,
-                                  order.eventDate,
-                                  order.eventTime,
-                                  order.eventEndTime,
-                                  allowSameDay,
-                                  order.id
-                                );
-                                return reservedOthers + item.quantity > stock;
-                              })
-                          );
-                          const locationSummary =
-                            order.fulfillmentType === 'delivery'
-                              ? `Entrega em: ${order.deliveryAddress || 'endereço a combinar'}`
-                              : `Retirada no local (${storeSettings.location})`;
-                          const whatsappReplyText = encodeURIComponent(
-                            order.status === 'confirmed'
-                              ? `Olá ${order.customerName}! Boa notícia: sua reserva na ${storeSettings.storeName}${order.eventDate ? ` para o dia ${order.eventDate}${timeRangeText ? ` (${timeRangeText})` : ''}` : ''} foi ACEITA! ${locationSummary}${paymentLabel ? ` · Pagamento: ${paymentLabel}` : ''}. Estamos te esperando!`
-                              : order.status === 'cancelled'
-                                ? `Olá ${order.customerName}! Confirmamos o cancelamento do seu pedido na ${storeSettings.storeName}${order.eventDate ? ` (dia ${order.eventDate})` : ''}. Quando precisar de uma nova decoração, estamos à disposição!`
-                                : order.status === 'rejected'
-                                  ? `Olá ${order.customerName}! Sobre seu pedido na ${storeSettings.storeName}${order.eventDate ? ` para ${order.eventDate}` : ''}, infelizmente esse horário ficou indisponível. Podemos escolher outra data ou tema?`
-                                  : `Olá ${order.customerName}! Recebemos seu pedido na ${storeSettings.storeName}${order.eventDate ? ` para o dia ${order.eventDate}${timeRangeText ? ` (${timeRangeText})` : ''}` : ''}.`
-                          );
+                        {groupedAdminOrders.map((group) => {
+                          const hasSearchQuery = orderSearch.trim().length > 0;
+                          const isExpanded = hasSearchQuery
+                            ? expandedCustomerKeys[group.customerKey] !== false
+                            : Boolean(expandedCustomerKeys[group.customerKey]);
+                          const toggleGroup = () =>
+                            setExpandedCustomerKeys((prev) => ({
+                              ...prev,
+                              [group.customerKey]: !isExpanded,
+                            }));
+
                           return (
                             <div
-                              key={order.id}
-                              className={`p-5 bg-white rounded-2xl border space-y-3 ${
-                                isCancelRequested
-                                  ? 'border-orange-300 ring-2 ring-orange-100'
-                                  : isPendingApproval
-                                    ? 'border-pink-300 ring-2 ring-pink-100'
-                                    : isCancelled
-                                      ? 'border-rose-200 bg-rose-50/20'
-                                      : 'border-slate-200'
+                              key={group.customerKey}
+                              className={`bg-white rounded-2xl border overflow-hidden transition-colors ${
+                                group.cancelReqCount > 0
+                                  ? 'border-orange-300 ring-1 ring-orange-100'
+                                  : group.pendingCount > 0
+                                    ? 'border-pink-300 ring-1 ring-pink-100'
+                                    : 'border-slate-200'
                               }`}
                             >
-                              <div className="flex flex-wrap justify-between items-start gap-3">
-                                <div>
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <p className="text-sm font-bold text-slate-900">{order.customerName}</p>
-                                    {isPendingApproval && (
-                                      <span className="text-[10px] font-black uppercase tracking-wider bg-pink-500 text-white px-2.5 py-0.5 rounded-full">
-                                        Verificar &amp; Aceitar
+                              <button
+                                type="button"
+                                onClick={toggleGroup}
+                                className="w-full p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 text-left hover:bg-slate-50/80 transition-colors"
+                              >
+                                <div className="flex items-start gap-3 min-w-0 flex-1">
+                                  <div className="w-10 h-10 rounded-full bg-pink-50 border border-pink-100 text-pink-600 flex items-center justify-center font-black text-sm shrink-0">
+                                    {(group.customerName || 'C').charAt(0).toUpperCase()}
+                                  </div>
+                                  <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <p className="text-sm font-bold text-slate-900">
+                                        {group.customerName}
+                                      </p>
+                                      <span className="text-[11px] font-bold bg-slate-900 text-white px-2.5 py-0.5 rounded-full tabular-nums">
+                                        {group.orders.length}{' '}
+                                        {group.orders.length === 1 ? 'pedido' : 'pedidos'}
                                       </span>
-                                    )}
-                                    {isCancelRequested && (
-                                      <span className="text-[10px] font-black uppercase tracking-wider bg-orange-500 text-white px-2.5 py-0.5 rounded-full">
-                                        Cancelamento Solicitado
-                                      </span>
-                                    )}
-                                    {isCancelled && (
-                                      <span className="text-[10px] font-black uppercase tracking-wider bg-rose-100 text-rose-700 px-2.5 py-0.5 rounded-full">
-                                        Pedido Cancelado
-                                      </span>
-                                    )}
-                                    {order.notifyOnAccept && (
-                                      <span className="text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full">
-                                        Cliente pediu aviso
-                                      </span>
-                                    )}
-                                    {order.eventDate &&
-                                      (isPendingApproval || order.status === 'saved') &&
-                                      (hasSlotConflict ? (
-                                        <span className="text-[10px] font-bold bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded-full">
-                                          Conflito de horário/estoque
+                                      {group.pendingCount > 0 && (
+                                        <span className="text-[10px] font-black uppercase tracking-wider bg-pink-500 text-white px-2.5 py-0.5 rounded-full">
+                                          {group.pendingCount} aguardando aceite
                                         </span>
-                                      ) : (
-                                        <span className="text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">
-                                          Horário livre no dia
+                                      )}
+                                      {group.cancelReqCount > 0 && (
+                                        <span className="text-[10px] font-black uppercase tracking-wider bg-orange-500 text-white px-2.5 py-0.5 rounded-full">
+                                          {group.cancelReqCount} cancelamento
+                                        </span>
+                                      )}
+                                      {group.hasPhotoRequest && (
+                                        <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-pink-50 text-pink-700 border border-pink-200 px-2 py-0.5 rounded-full">
+                                          <Camera size={11} />
+                                          Foto via WhatsApp
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="text-xs text-slate-500 truncate">
+                                      {group.customerEmail}
+                                      {group.customerPhone ? ` · ${group.customerPhone}` : ''}
+                                    </p>
+                                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                      {group.orders.slice(0, 4).map((ord) => (
+                                        <span
+                                          key={ord.id}
+                                          className="inline-flex items-center gap-1 text-[10px] font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md tabular-nums"
+                                        >
+                                          <Hash size={9} />
+                                          {getDisplayOrderNumber(ord)}
                                         </span>
                                       ))}
-                                  </div>
-                                  <p className="text-xs text-slate-500 mt-0.5">
-                                    {order.customerEmail}
-                                    {order.customerPhone ? ` · Contato: ${order.customerPhone}` : ''}
-                                  </p>
-                                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 mt-1 tabular-nums">
-                                    <span>Salvo em {new Date(order.createdAt).toLocaleString('pt-BR')}</span>
-                                    {order.eventDate && (
-                                      <span className="inline-flex items-center gap-1 font-semibold text-slate-800">
-                                        <Calendar size={12} className="text-pink-500" />
-                                        Data: {order.eventDate}
-                                      </span>
-                                    )}
-                                    {timeRangeText && (
-                                      <span className="inline-flex items-center gap-1 font-semibold text-slate-800">
-                                        <Clock size={12} className="text-pink-500" />
-                                        Horário: {timeRangeText}
-                                      </span>
-                                    )}
+                                      {group.orders.length > 4 && (
+                                        <span className="text-[10px] font-bold text-slate-400">
+                                          +{group.orders.length - 4} mais
+                                        </span>
+                                      )}
+                                    </div>
                                   </div>
                                 </div>
+
+                                <div className="flex items-center gap-3 shrink-0 ml-auto">
+                                  <div className="text-right">
+                                    <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                      Total acumulado
+                                    </span>
+                                    <span className="text-sm font-black text-slate-900 tabular-nums">
+                                      R${' '}
+                                      {group.totalValue.toLocaleString('pt-BR', {
+                                        minimumFractionDigits: 2,
+                                      })}
+                                    </span>
+                                  </div>
+                                  <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">
+                                    {isExpanded ? (
+                                      <>
+                                        Ocultar
+                                        <ChevronDown size={15} />
+                                      </>
+                                    ) : (
+                                      <>
+                                        Ver pedidos
+                                        <ChevronRight size={15} />
+                                      </>
+                                    )}
+                                  </span>
+                                </div>
+                              </button>
+
+                              {isExpanded && (
+                                <div className="p-4 sm:p-5 bg-slate-50/70 border-t border-slate-200/80 space-y-4">
+                                  {group.orders.map((order) => {
+                                    const displayOrderNumber = getDisplayOrderNumber(order);
+                                    const phoneDigits = sanitizePhoneDigits(order.customerPhone);
+                                    const isPendingApproval = order.status === 'sent_whatsapp';
+                                    const isCancelRequested = order.status === 'cancel_requested';
+                                    const isCancelled = order.status === 'cancelled';
+                                    const paymentLabel = order.paymentMethod
+                                      ? PAYMENT_METHOD_LABELS[order.paymentMethod]
+                                      : null;
+                                    const fulfillmentLabel = order.fulfillmentType
+                                      ? FULFILLMENT_TYPE_LABELS[order.fulfillmentType]
+                                      : null;
+                                    const timeRangeText = formatEventTimeRange(
+                                      order.eventTime,
+                                      order.eventEndTime
+                                    );
+                                    const hasSlotConflict = Boolean(
+                                      order.eventDate &&
+                                        (order.status === 'sent_whatsapp' || order.status === 'saved') &&
+                                        order.items.some((item) => {
+                                          const prod = products.find((p) => p.id === item.id);
+                                          const stock = normalizeProductStock(prod?.stock ?? item.stock);
+                                          const allowSameDay =
+                                            (prod?.allowSameDayMultiple ?? item.allowSameDayMultiple) !==
+                                            false;
+                                          const reservedOthers = getReservedQuantityForSlot(
+                                            activeOrderSlots,
+                                            item.id,
+                                            order.eventDate,
+                                            order.eventTime,
+                                            order.eventEndTime,
+                                            allowSameDay,
+                                            order.id
+                                          );
+                                          return reservedOthers + item.quantity > stock;
+                                        })
+                                    );
+                                    const locationSummary =
+                                      order.fulfillmentType === 'delivery'
+                                        ? `Entrega em: ${order.deliveryAddress || 'endereço a combinar'}`
+                                        : `Retirada no local (${storeSettings.location})`;
+                                    const whatsappReplyText = encodeURIComponent(
+                                      order.status === 'confirmed'
+                                        ? `Olá ${order.customerName}! Boa notícia: seu pedido *${displayOrderNumber}* na ${storeSettings.storeName}${order.eventDate ? ` para o dia ${order.eventDate}${timeRangeText ? ` (${timeRangeText})` : ''}` : ''} foi ACEITO! ${locationSummary}${paymentLabel ? ` · Pagamento: ${paymentLabel}` : ''}. Estamos te esperando!`
+                                        : order.status === 'cancelled'
+                                          ? `Olá ${order.customerName}! Confirmamos o cancelamento do pedido *${displayOrderNumber}* na ${storeSettings.storeName}${order.eventDate ? ` (dia ${order.eventDate})` : ''}. Quando precisar de uma nova decoração, estamos à disposição!`
+                                          : order.status === 'rejected'
+                                            ? `Olá ${order.customerName}! Sobre seu pedido *${displayOrderNumber}* na ${storeSettings.storeName}${order.eventDate ? ` para ${order.eventDate}` : ''}, infelizmente essa data ficou indisponível. Podemos escolher outra data ou tema?`
+                                            : `Olá ${order.customerName}! Recebemos seu pedido *${displayOrderNumber}* na ${storeSettings.storeName}${order.eventDate ? ` para o dia ${order.eventDate}${timeRangeText ? ` (${timeRangeText})` : ''}` : ''}.`
+                                    );
+                                    return (
+                                      <div
+                                        key={order.id}
+                                        className={`p-5 bg-white rounded-2xl border space-y-3 ${
+                                          isCancelRequested
+                                            ? 'border-orange-300 ring-2 ring-orange-100'
+                                            : isPendingApproval
+                                              ? 'border-pink-300 ring-2 ring-pink-100'
+                                              : isCancelled
+                                                ? 'border-rose-200 bg-rose-50/20'
+                                                : 'border-slate-200'
+                                        }`}
+                                      >
+                                        <div className="flex flex-wrap justify-between items-start gap-3">
+                                          <div>
+                                            <div className="flex flex-wrap items-center gap-2">
+                                              <span className="inline-flex items-center gap-1 text-xs font-black bg-slate-900 text-white px-2.5 py-1 rounded-lg tabular-nums">
+                                                <Hash size={12} />
+                                                {displayOrderNumber}
+                                              </span>
+                                              <p className="text-sm font-bold text-slate-900">
+                                                {order.customerName}
+                                              </p>
+                                              {isPendingApproval && (
+                                                <span className="text-[10px] font-black uppercase tracking-wider bg-pink-500 text-white px-2.5 py-0.5 rounded-full">
+                                                  Verificar &amp; Aceitar
+                                                </span>
+                                              )}
+                                              {isCancelRequested && (
+                                                <span className="text-[10px] font-black uppercase tracking-wider bg-orange-500 text-white px-2.5 py-0.5 rounded-full">
+                                                  Cancelamento Solicitado
+                                                </span>
+                                              )}
+                                              {isCancelled && (
+                                                <span className="text-[10px] font-black uppercase tracking-wider bg-rose-100 text-rose-700 px-2.5 py-0.5 rounded-full">
+                                                  Pedido Cancelado
+                                                </span>
+                                              )}
+                                              {order.notifyOnAccept && (
+                                                <span className="text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full">
+                                                  Cliente pediu aviso
+                                                </span>
+                                              )}
+                                              {order.eventDate &&
+                                                (isPendingApproval || order.status === 'saved') &&
+                                                (hasSlotConflict ? (
+                                                  <span className="text-[10px] font-bold bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded-full">
+                                                    Conflito de estoque na data
+                                                  </span>
+                                                ) : (
+                                                  <span className="text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">
+                                                    Data disponível
+                                                  </span>
+                                                ))}
+                                            </div>
+                                            <p className="text-xs text-slate-500 mt-1">
+                                              {order.customerEmail}
+                                              {order.customerPhone ? ` · Contato: ${order.customerPhone}` : ''}
+                                            </p>
+                                            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 mt-1 tabular-nums">
+                                              <span>Salvo em {new Date(order.createdAt).toLocaleString('pt-BR')}</span>
+                                              {order.eventDate && (
+                                                <span className="inline-flex items-center gap-1 font-semibold text-slate-800">
+                                                  <Calendar size={12} className="text-pink-500" />
+                                                  Data desejada: {order.eventDate}
+                                                </span>
+                                              )}
+                                              {timeRangeText && (
+                                                <span className="inline-flex items-center gap-1 font-semibold text-slate-800">
+                                                  <Clock size={12} className="text-pink-500" />
+                                                  Horário: {timeRangeText}
+                                                </span>
+                                              )}
+                                            </div>
+                                          </div>
                                 <div className="flex flex-wrap items-center gap-2">
                                   {(order.status === 'sent_whatsapp' || order.status === 'saved') && (
                                     <>
@@ -2353,6 +3115,18 @@ export default function AdminDashboardModal({
                                       <ExternalLink size={12} />
                                     </a>
                                   )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditingOrder(
+                                        editingOrder?.id === order.id ? null : { ...order }
+                                      )
+                                    }
+                                    className="p-2 text-slate-500 hover:text-pink-600 rounded-xl hover:bg-slate-50 transition-colors"
+                                    title="Editar dados do pedido"
+                                  >
+                                    <Pencil size={15} />
+                                  </button>
                                   <select
                                     value={order.status}
                                     onChange={(e) =>
@@ -2366,27 +3140,217 @@ export default function AdminDashboardModal({
                                       </option>
                                     ))}
                                   </select>
-                                  <button
-                                    onClick={() => void handleDeleteOrder(order.id)}
-                                    className="p-2 text-slate-400 hover:text-red-600 rounded-xl hover:bg-red-50 transition-colors"
-                                    title="Excluir pedido"
-                                  >
-                                    <Trash2 size={15} />
-                                  </button>
+                                  {confirmDeleteOrderId === order.id ? (
+                                    <div className="flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleDeleteOrder(order.id)}
+                                        className="px-2.5 py-1.5 bg-red-600 text-white rounded-xl text-[11px] font-bold"
+                                      >
+                                        Confirmar
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteOrderId(null)}
+                                        className="px-2 py-1.5 text-[11px] font-semibold text-slate-500"
+                                      >
+                                        Não
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteOrderId(order.id)}
+                                      className="p-2 text-slate-400 hover:text-red-600 rounded-xl hover:bg-red-50 transition-colors"
+                                      title="Excluir pedido"
+                                    >
+                                      <Trash2 size={15} />
+                                    </button>
+                                  )}
                                 </div>
                               </div>
 
-                              <div className="flex flex-wrap gap-2">
+                              {editingOrder?.id === order.id && (
+                                <form
+                                  onSubmit={(e) => void handleSaveEditedOrder(e)}
+                                  className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
+                                >
+                                  <div className="flex items-center justify-between">
+                                    <p className="text-xs font-bold text-slate-900">Editar Detalhes do Pedido</p>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingOrder(null)}
+                                      className="text-xs text-slate-500 hover:text-slate-800 font-semibold"
+                                    >
+                                      Fechar
+                                    </button>
+                                  </div>
+                                  <div className="grid sm:grid-cols-3 gap-2.5">
+                                    <div>
+                                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                        Nome do Cliente
+                                      </label>
+                                      <input
+                                        type="text"
+                                        required
+                                        value={editingOrder.customerName}
+                                        onChange={(e) =>
+                                          setEditingOrder({ ...editingOrder, customerName: e.target.value })
+                                        }
+                                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs outline-none"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                        Telefone
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={editingOrder.customerPhone || ''}
+                                        onChange={(e) =>
+                                          setEditingOrder({ ...editingOrder, customerPhone: e.target.value })
+                                        }
+                                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs outline-none"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                        Valor Total (R$)
+                                      </label>
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        value={editingOrder.total}
+                                        onChange={(e) =>
+                                          setEditingOrder({
+                                            ...editingOrder,
+                                            total: Number(e.target.value) || 0,
+                                          })
+                                        }
+                                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs outline-none tabular-nums"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                        Data da Festa
+                                      </label>
+                                      <input
+                                        type="date"
+                                        value={editingOrder.eventDate || ''}
+                                        onChange={(e) =>
+                                          setEditingOrder({ ...editingOrder, eventDate: e.target.value })
+                                        }
+                                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs outline-none"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                        Hora Início
+                                      </label>
+                                      <input
+                                        type="time"
+                                        value={editingOrder.eventTime || ''}
+                                        onChange={(e) =>
+                                          setEditingOrder({ ...editingOrder, eventTime: e.target.value })
+                                        }
+                                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs outline-none"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                        Hora Término
+                                      </label>
+                                      <input
+                                        type="time"
+                                        value={editingOrder.eventEndTime || ''}
+                                        onChange={(e) =>
+                                          setEditingOrder({ ...editingOrder, eventEndTime: e.target.value })
+                                        }
+                                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs outline-none"
+                                      />
+                                    </div>
+                                  </div>
+                                  <div className="grid sm:grid-cols-2 gap-2.5">
+                                    <div>
+                                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                        Endereço de Entrega
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={editingOrder.deliveryAddress || ''}
+                                        onChange={(e) =>
+                                          setEditingOrder({
+                                            ...editingOrder,
+                                            deliveryAddress: e.target.value,
+                                          })
+                                        }
+                                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs outline-none"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                        Observações
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={editingOrder.notes || ''}
+                                        onChange={(e) =>
+                                          setEditingOrder({ ...editingOrder, notes: e.target.value })
+                                        }
+                                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs outline-none"
+                                      />
+                                    </div>
+                                  </div>
+                                  <div className="flex justify-end gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingOrder(null)}
+                                      className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-200"
+                                    >
+                                      Cancelar
+                                    </button>
+                                    <button
+                                      type="submit"
+                                      disabled={isSaving}
+                                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-pink-600 text-white text-xs font-bold disabled:opacity-60"
+                                    >
+                                      <Save size={13} />
+                                      Salvar Pedido
+                                    </button>
+                                  </div>
+                                </form>
+                              )}
+
+                              <div className="grid sm:grid-cols-2 gap-2">
                                 {order.items.map((item) => (
-                                  <span
+                                  <div
                                     key={item.id}
-                                    className="bg-slate-50 border border-slate-200/80 px-3 py-1.5 rounded-xl text-xs font-medium text-slate-700 tabular-nums"
+                                    className="bg-slate-50 border border-slate-200/80 px-3 py-2 rounded-xl text-xs text-slate-700 space-y-1.5"
                                   >
-                                    {item.quantity}x {item.name} — R${' '}
-                                    {(item.price * item.quantity).toLocaleString('pt-BR', {
-                                      minimumFractionDigits: 2,
-                                    })}
-                                  </span>
+                                    <div className="flex items-center justify-between gap-2 font-semibold text-slate-900 tabular-nums">
+                                      <span>
+                                        {item.quantity}x {item.name}
+                                      </span>
+                                      <span className="shrink-0">
+                                        R${' '}
+                                        {(item.price * item.quantity).toLocaleString('pt-BR', {
+                                          minimumFractionDigits: 2,
+                                        })}
+                                      </span>
+                                    </div>
+                                    {item.itemNotes && (
+                                      <p className="text-[11px] text-slate-600 bg-white px-2.5 py-1 rounded-lg border border-slate-200/70">
+                                        <strong>Obs. do produto:</strong> {item.itemNotes}
+                                      </p>
+                                    )}
+                                    {item.wantsPhoto && (
+                                      <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-pink-50 text-pink-700 border border-pink-200 px-2 py-0.5 rounded-lg">
+                                        <Camera size={11} />
+                                        Foto personalizada (enviará via WhatsApp)
+                                      </span>
+                                    )}
+                                  </div>
                                 ))}
                               </div>
 
@@ -2517,6 +3481,11 @@ export default function AdminDashboardModal({
                                   Total: R$ {order.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                                 </div>
                               </div>
+                            </div>
+                          );
+                                  })}
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -2650,8 +3619,9 @@ export default function AdminDashboardModal({
                                   {new Date(rev.date).toLocaleDateString('pt-BR')}
                                 </span>
                               </div>
-                              <div className="flex gap-1.5 shrink-0">
+                              <div className="flex gap-1.5 shrink-0 items-center">
                                 <button
+                                  type="button"
                                   onClick={() => {
                                     setIsCreatingReview(false);
                                     setEditingReview({ ...rev });
@@ -2661,13 +3631,33 @@ export default function AdminDashboardModal({
                                 >
                                   <Pencil size={15} />
                                 </button>
-                                <button
-                                  onClick={() => void handleDeleteReview(rev.id)}
-                                  className="p-2 text-slate-400 hover:text-red-600 rounded-xl hover:bg-red-50"
-                                  title="Excluir depoimento"
-                                >
-                                  <Trash2 size={15} />
-                                </button>
+                                {confirmDeleteReviewId === rev.id ? (
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteReview(rev.id)}
+                                      className="px-2.5 py-1.5 bg-red-600 text-white rounded-xl text-[11px] font-bold"
+                                    >
+                                      Confirmar
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteReviewId(null)}
+                                      className="px-1.5 py-1 text-[11px] font-semibold text-slate-500"
+                                    >
+                                      Não
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteReviewId(rev.id)}
+                                    className="p-2 text-slate-400 hover:text-red-600 rounded-xl hover:bg-red-50"
+                                    title="Excluir depoimento"
+                                  >
+                                    <Trash2 size={15} />
+                                  </button>
+                                )}
                               </div>
                             </div>
                           ))}
@@ -2758,17 +3748,113 @@ export default function AdminDashboardModal({
                               </div>
 
                               <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingUser(editingUser?.uid === u.uid ? null : { ...u })
+                                  }
+                                  className="p-2 text-slate-500 hover:text-pink-600 rounded-xl hover:bg-slate-50"
+                                  title="Editar cadastro do usuário"
+                                >
+                                  <Pencil size={15} />
+                                </button>
                                 {!isSelf && !isExclusiveAdmin && (
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleDeleteUserDoc(u.uid)}
-                                    className="p-2 text-slate-400 hover:text-red-600 rounded-xl hover:bg-red-50"
-                                    title="Remover usuário do banco"
-                                  >
-                                    <Trash2 size={15} />
-                                  </button>
+                                  confirmDeleteUserId === u.uid ? (
+                                    <div className="flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleDeleteUserDoc(u.uid)}
+                                        className="px-2.5 py-1.5 bg-red-600 text-white rounded-xl text-[11px] font-bold"
+                                      >
+                                        Confirmar
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteUserId(null)}
+                                        className="px-1.5 py-1 text-[11px] font-semibold text-slate-500"
+                                      >
+                                        Não
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteUserId(u.uid)}
+                                      className="p-2 text-slate-400 hover:text-red-600 rounded-xl hover:bg-red-50"
+                                      title="Remover usuário do banco"
+                                    >
+                                      <Trash2 size={15} />
+                                    </button>
+                                  )
                                 )}
                               </div>
+
+                              {editingUser?.uid === u.uid && (
+                                <form
+                                  onSubmit={(e) => void handleSaveEditedUser(e)}
+                                  className="w-full mt-2 p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
+                                >
+                                  <div className="grid sm:grid-cols-3 gap-2.5">
+                                    <div>
+                                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                        Nome Completo
+                                      </label>
+                                      <input
+                                        type="text"
+                                        required
+                                        value={editingUser.displayName}
+                                        onChange={(e) =>
+                                          setEditingUser({ ...editingUser, displayName: e.target.value })
+                                        }
+                                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs outline-none"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                        Telefone
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={editingUser.phone || ''}
+                                        onChange={(e) =>
+                                          setEditingUser({ ...editingUser, phone: e.target.value })
+                                        }
+                                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs outline-none"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                        Endereço
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={editingUser.address || ''}
+                                        onChange={(e) =>
+                                          setEditingUser({ ...editingUser, address: e.target.value })
+                                        }
+                                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs outline-none"
+                                      />
+                                    </div>
+                                  </div>
+                                  <div className="flex justify-end gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingUser(null)}
+                                      className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-200"
+                                    >
+                                      Cancelar
+                                    </button>
+                                    <button
+                                      type="submit"
+                                      disabled={isSaving}
+                                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-pink-600 text-white text-xs font-bold disabled:opacity-60"
+                                    >
+                                      <Save size={13} />
+                                      Salvar Usuário
+                                    </button>
+                                  </div>
+                                </form>
+                              )}
                             </div>
                           );
                         })}

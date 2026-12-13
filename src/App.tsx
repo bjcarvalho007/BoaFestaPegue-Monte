@@ -57,6 +57,10 @@ import {
   subscribeToStoreSettings,
   subscribeToReviews,
   addReviewToFirestore,
+  deleteReviewFromFirestore,
+  deleteProduct,
+  seedInitialProducts,
+  saveStoreSettings,
   subscribeToUserOrders,
   subscribeToAllOrders,
   subscribeToAllUsers,
@@ -70,6 +74,15 @@ import {
   isAdminEmail,
   completeRedirectSignIn,
 } from './services/firebaseService';
+import {
+  applyFontScaleToDocument,
+  readCachedProducts,
+  readCachedReviews,
+  readCachedStoreSettings,
+  writeCachedProducts,
+  writeCachedReviews,
+  writeCachedStoreSettings,
+} from './utils/storeCache';
 import {
   ArrowRight,
   Sparkles,
@@ -98,9 +111,30 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Todos');
 
-  const [firestoreProducts, setFirestoreProducts] = useState<Product[] | null>(null);
-  const [storeSettings, setStoreSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
-  const [firestoreReviews, setFirestoreReviews] = useState<Review[] | null>(null);
+  const [cachedBootSettings] = useState<StoreSettings | null>(() => readCachedStoreSettings());
+  const [cachedBootProducts] = useState<Product[] | null>(() => readCachedProducts());
+  const [cachedBootReviews] = useState<Review[] | null>(() => readCachedReviews());
+
+  const [firestoreProducts, setFirestoreProducts] = useState<Product[] | null>(
+    () => cachedBootProducts
+  );
+  const [storeSettings, setStoreSettings] = useState<StoreSettings>(
+    () =>
+      cachedBootSettings
+        ? { ...DEFAULT_STORE_SETTINGS, ...cachedBootSettings }
+        : DEFAULT_STORE_SETTINGS
+  );
+  const [firestoreReviews, setFirestoreReviews] = useState<Review[] | null>(
+    () => cachedBootReviews
+  );
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [productsLoaded, setProductsLoaded] = useState(false);
+  const [reviewsLoaded, setReviewsLoaded] = useState(false);
+  const [bootTimedOut, setBootTimedOut] = useState(false);
+  const hasInitialCache = Boolean(cachedBootSettings && cachedBootProducts !== null);
+  const isInitialLoading =
+    !hasInitialCache && !(settingsLoaded && productsLoaded && reviewsLoaded) && !bootTimedOut;
+
   const [permissionErrors, setPermissionErrors] = useState<Record<string, string>>({});
   const firestorePermissionDenied = Object.keys(permissionErrors).length > 0;
   const permissionErrorDetails = Object.values<string>(permissionErrors);
@@ -120,6 +154,7 @@ export default function App() {
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>('products');
   const [adminEditingProduct, setAdminEditingProduct] = useState<Product | null>(null);
+  const [adminEditingReview, setAdminEditingReview] = useState<Review | null>(null);
   const [previewModal, setPreviewModal] = useState<{
     src: string;
     alt: string;
@@ -227,16 +262,36 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    applyFontScaleToDocument(storeSettings.fontScale);
+    if (storeSettings.storeName) {
+      document.title = storeSettings.storeSubtitle
+        ? `${storeSettings.storeName} | ${storeSettings.storeSubtitle}`
+        : storeSettings.storeName;
+    }
+  }, [storeSettings.fontScale, storeSettings.storeName, storeSettings.storeSubtitle]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setBootTimedOut(true), 2500);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
     const unsubProducts = subscribeToProducts(
       (items) => {
         clearPermissionChannel('products');
         setFirestoreProducts(items);
+        writeCachedProducts(items);
+        setProductsLoaded(true);
       },
-      (detail) => reportPermissionDenied('products', detail)
+      (detail) => {
+        reportPermissionDenied('products', detail);
+        setProductsLoaded(true);
+      }
     );
     const unsubSettings = subscribeToStoreSettings(
       (settings) => {
         clearPermissionChannel('settings');
+        setSettingsLoaded(true);
         if (settings) {
           const incomingSentAt = settings.announcementSentAt || '';
           const incomingMessage = settings.announcementMessage || '';
@@ -264,17 +319,27 @@ export default function App() {
             showToast(`${announcementHeadline}: ${incomingMessage}`);
           }
           seenAnnouncementAtRef.current = incomingSentAt;
-          setStoreSettings(settings);
+          const merged = { ...DEFAULT_STORE_SETTINGS, ...settings };
+          setStoreSettings(merged);
+          writeCachedStoreSettings(merged);
         }
       },
-      (detail) => reportPermissionDenied('settings', detail)
+      (detail) => {
+        reportPermissionDenied('settings', detail);
+        setSettingsLoaded(true);
+      }
     );
     const unsubReviews = subscribeToReviews(
       (items) => {
         clearPermissionChannel('reviews');
         setFirestoreReviews(items);
+        writeCachedReviews(items);
+        setReviewsLoaded(true);
       },
-      (detail) => reportPermissionDenied('reviews', detail)
+      (detail) => {
+        reportPermissionDenied('reviews', detail);
+        setReviewsLoaded(true);
+      }
     );
     const unsubAvailability = subscribeToAvailability(
       (slots) => {
@@ -499,27 +564,31 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [uid, cartItems]);
 
-  const isUsingFallbackProducts = !firestoreProducts || firestoreProducts.length === 0;
-  const products = useMemo(
-    () => (firestoreProducts && firestoreProducts.length > 0 ? firestoreProducts : PRODUCTS),
-    [firestoreProducts]
-  );
+  const isUsingFallbackProducts =
+    (!firestoreProducts || firestoreProducts.length === 0) && !storeSettings.catalogInitialized;
+  const products = useMemo(() => {
+    if (firestoreProducts && firestoreProducts.length > 0) return firestoreProducts;
+    if (storeSettings.catalogInitialized) return [];
+    return PRODUCTS;
+  }, [firestoreProducts, storeSettings.catalogInitialized]);
 
-  const reviews = useMemo(
-    () => (firestoreReviews && firestoreReviews.length > 0 ? firestoreReviews : REVIEWS),
-    [firestoreReviews]
-  );
+  const reviews = useMemo(() => {
+    if (firestoreReviews && firestoreReviews.length > 0) return firestoreReviews;
+    if (storeSettings.reviewsInitialized) return [];
+    return REVIEWS;
+  }, [firestoreReviews, storeSettings.reviewsInitialized]);
 
   const categories = storeSettings.categories.length > 0 ? storeSettings.categories : ['Todos'];
-  const howItWorksSteps =
-    storeSettings.howItWorksSteps && storeSettings.howItWorksSteps.length > 0
-      ? storeSettings.howItWorksSteps
-      : DEFAULT_STORE_SETTINGS.howItWorksSteps || [];
+  const howItWorksSteps = Array.isArray(storeSettings.howItWorksSteps)
+    ? storeSettings.howItWorksSteps
+    : DEFAULT_STORE_SETTINGS.howItWorksSteps || [];
 
   const heroProducts = useMemo(() => {
     const withImage = products.filter((p) => Boolean(p.image && p.image.trim()));
-    return withImage.length > 0 ? withImage : PRODUCTS;
-  }, [products]);
+    if (withImage.length > 0) return withImage;
+    if (products.length > 0) return products;
+    return storeSettings.catalogInitialized ? [] : PRODUCTS;
+  }, [products, storeSettings.catalogInitialized]);
 
   useEffect(() => {
     setHeroSlideIndex((prev) => (prev >= heroProducts.length ? 0 : prev));
@@ -534,12 +603,14 @@ export default function App() {
   }, [heroProducts.length, isHeroPaused]);
 
   const safeHeroIndex = heroSlideIndex % Math.max(1, heroProducts.length);
-  const activeHeroProduct = heroProducts[safeHeroIndex] || PRODUCTS[0];
-  const activeHeroImage = activeHeroProduct.image;
-  const activeHeroHasPromo =
-    typeof activeHeroProduct.originalPrice === 'number' &&
-    activeHeroProduct.originalPrice > activeHeroProduct.price &&
-    activeHeroProduct.price >= 0;
+  const activeHeroProduct = heroProducts[safeHeroIndex] || null;
+  const activeHeroImage = activeHeroProduct?.image || storeSettings.heroImage || PRODUCTS[0].image;
+  const activeHeroHasPromo = Boolean(
+    activeHeroProduct &&
+      typeof activeHeroProduct.originalPrice === 'number' &&
+      activeHeroProduct.originalPrice > activeHeroProduct.price &&
+      activeHeroProduct.price >= 0
+  );
   const activeHeroDiscountPercent =
     activeHeroHasPromo && activeHeroProduct.originalPrice! > 0
       ? Math.round(
@@ -608,9 +679,21 @@ export default function App() {
     );
   };
 
+  const handleUpdateItemDetails = (
+    id: string,
+    details: { itemNotes?: string; wantsPhoto?: boolean }
+  ) => {
+    setCartItems((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, ...details } : item))
+    );
+  };
+
   const handleAddReview = async (newReview: Omit<Review, 'id' | 'date'>) => {
     try {
       await addReviewToFirestore(newReview, userProfile?.uid);
+      if (!storeSettings.reviewsInitialized) {
+        await saveStoreSettings({ ...storeSettings, reviewsInitialized: true }).catch(() => {});
+      }
       showToast('Depoimento publicado!');
     } catch {
       const fallbackReview: Review = {
@@ -622,7 +705,40 @@ export default function App() {
     }
   };
 
+  const handleDeleteProductFromCatalog = async (product: Product) => {
+    if (!isAdmin) return;
+    try {
+      if (isUsingFallbackProducts) {
+        const remaining = PRODUCTS.filter((p) => p.id !== product.id);
+        if (remaining.length > 0) {
+          await seedInitialProducts(remaining);
+        }
+      }
+      await deleteProduct(product.id);
+      if (!storeSettings.catalogInitialized) {
+        await saveStoreSettings({ ...storeSettings, catalogInitialized: true });
+      }
+      showToast(`Kit "${product.name}" excluído.`);
+    } catch {
+      showToast('Não foi possível excluir o kit.');
+    }
+  };
+
+  const handleDeleteReviewFromSection = async (reviewId: string) => {
+    if (!isAdmin) return;
+    try {
+      await deleteReviewFromFirestore(reviewId);
+      if (!storeSettings.reviewsInitialized) {
+        await saveStoreSettings({ ...storeSettings, reviewsInitialized: true });
+      }
+      showToast('Depoimento excluído.');
+    } catch {
+      showToast('Não foi possível excluir o depoimento.');
+    }
+  };
+
   const handleSaveOrder = async ({
+    orderNumber,
     eventDate,
     eventTime,
     eventEndTime,
@@ -634,6 +750,7 @@ export default function App() {
     notes,
     status,
   }: {
+    orderNumber?: string;
     eventDate?: string;
     eventTime?: string;
     eventEndTime?: string;
@@ -648,9 +765,11 @@ export default function App() {
     if (!userProfile || cartItems.length === 0) return;
     const total = cartItems.reduce((acc, item) => acc + item.price * item.quantity, 0);
     const effectivePhone = customerPhone?.trim() || userProfile.phone;
+    const resolvedOrderNumber = orderNumber?.trim().toUpperCase();
     try {
       const orderId = await saveOrder(
         {
+          orderNumber: resolvedOrderNumber,
           userId: userProfile.uid,
           customerName: userProfile.displayName,
           customerEmail: userProfile.email,
@@ -673,6 +792,7 @@ export default function App() {
         setUserOrders((prev) => [
           {
             id: orderId,
+            orderNumber: resolvedOrderNumber,
             userId: userProfile.uid,
             customerName: userProfile.displayName,
             customerEmail: userProfile.email,
@@ -695,7 +815,7 @@ export default function App() {
       }
       if (status === 'sent_whatsapp') {
         void notifyAdminsViaPush({
-          title: 'Novo Pedido Recebido! · Boa Festa',
+          title: `Novo Pedido ${resolvedOrderNumber || ''} · Boa Festa`.trim(),
           body: `${userProfile.displayName} enviou um pedido de R$ ${total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}${eventDate ? ` para ${eventDate}` : ''}.`,
           tag: 'boa-festa-admin-new-order',
         });
@@ -704,8 +824,8 @@ export default function App() {
       }
       showToast(
         status === 'saved'
-          ? 'Compra salva em "Minhas Compras"!'
-          : 'Pedido registrado! Avisaremos assim que for aceito.'
+          ? `Pedido ${resolvedOrderNumber || ''} salvo em "Meus Pedidos"!`
+          : `Pedido ${resolvedOrderNumber || ''} registrado! Avisaremos assim que for aceito.`
       );
     } catch {
       showToast('Não foi possível salvar o pedido.');
@@ -766,15 +886,60 @@ export default function App() {
 
   const openAdminTab = (tab: AdminTab) => {
     setAdminEditingProduct(null);
+    setAdminEditingReview(null);
     setAdminInitialTab(tab);
     setIsAdminModalOpen(true);
   };
+
+  const heroTitleClass =
+    storeSettings.heroTitleSize === 'sm'
+      ? 'text-2xl sm:text-4xl md:text-5xl'
+      : storeSettings.heroTitleSize === 'lg'
+        ? 'text-4xl sm:text-6xl md:text-8xl'
+        : storeSettings.heroTitleSize === 'xl'
+          ? 'text-5xl sm:text-7xl md:text-8xl'
+          : 'text-3xl sm:text-5xl md:text-7xl';
+
+  const heroDescClass =
+    storeSettings.heroDescSize === 'sm'
+      ? 'text-xs md:text-sm'
+      : storeSettings.heroDescSize === 'lg'
+        ? 'text-base md:text-xl'
+        : storeSettings.heroDescSize === 'xl'
+          ? 'text-lg md:text-2xl'
+          : 'text-sm md:text-lg';
+
+  const sectionTitleClass =
+    storeSettings.sectionTitleSize === 'sm'
+      ? 'text-2xl md:text-3xl'
+      : storeSettings.sectionTitleSize === 'lg'
+        ? 'text-4xl md:text-6xl'
+        : storeSettings.sectionTitleSize === 'xl'
+          ? 'text-5xl md:text-7xl'
+          : 'text-3xl md:text-5xl';
+
+  if (isInitialLoading) {
+    return (
+      <div className="min-h-screen bg-white flex flex-col items-center justify-center px-6 text-center">
+        <div className="w-12 h-12 rounded-full border-4 border-pink-100 border-t-pink-500 animate-spin mb-5" />
+        <p className="text-sm font-display font-black uppercase tracking-widest text-gray-900">
+          {storeSettings.storeName}
+        </p>
+        <p className="text-xs text-gray-400 mt-1">Carregando informações atualizadas...</p>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col font-sans">
       <Navbar
         storeName={storeSettings.storeName}
         storeSubtitle={storeSettings.storeSubtitle}
+        logoUrl={storeSettings.logoUrl}
+        logoDisplayMode={storeSettings.logoDisplayMode}
+        logoHeight={storeSettings.logoHeight}
+        brandTitleSize={storeSettings.brandTitleSize}
+        onEditBrand={isAdmin ? () => openAdminTab('store') : undefined}
         contactEmail={storeSettings.contactEmail}
         instagramUrl={storeSettings.instagramUrl}
         cartCount={cartItems.reduce((acc, item) => acc + item.quantity, 0)}
@@ -987,24 +1152,30 @@ export default function App() {
               transition={{ duration: 0.8 }}
               className="text-center lg:text-left pt-2 lg:pt-0"
             >
-              <div className="inline-flex items-center gap-2 px-4 py-1.5 bg-pink-50 rounded-full text-[9px] md:text-xs font-bold text-pink-600 mb-4 lg:mb-8 uppercase tracking-[0.2em]">
-                <Sparkles size={12} />
-                {storeSettings.heroBadge}
-              </div>
-              <h1 className="text-3xl sm:text-5xl md:text-7xl font-display font-extrabold tracking-tight leading-[1.1] mb-2 lg:mb-6 uppercase text-gray-900 px-4 sm:px-0">
+              {storeSettings.heroBadge && (
+                <div className="inline-flex items-center gap-2 px-4 py-1.5 bg-pink-50 rounded-full text-[9px] md:text-xs font-bold text-pink-600 mb-4 lg:mb-8 uppercase tracking-[0.2em]">
+                  <Sparkles size={12} />
+                  {storeSettings.heroBadge}
+                </div>
+              )}
+              <h1 className={`${heroTitleClass} font-display font-extrabold tracking-tight leading-[1.1] mb-2 lg:mb-6 uppercase text-gray-900 px-4 sm:px-0`}>
                 {storeSettings.heroTitleLine1} <br className="hidden sm:block" />
                 {storeSettings.heroTitleLine2} <br className="hidden sm:block" />
                 <span className="text-pink-500">{storeSettings.heroTitleHighlight}</span>
               </h1>
-              <div className="flex items-center justify-center lg:justify-start gap-2 mb-6 lg:mb-10 text-gray-400">
-                <MapPin size={14} className="text-pink-400" />
-                <span className="text-[10px] md:text-xs font-bold uppercase tracking-[0.2em]">
-                  {storeSettings.location}
-                </span>
-              </div>
-              <p className="text-sm md:text-lg text-gray-500 mb-6 lg:mb-12 max-w-sm sm:max-w-md mx-auto lg:mx-0 leading-relaxed font-light px-8 sm:px-0">
-                {storeSettings.heroDescription}
-              </p>
+              {storeSettings.location && (
+                <div className="flex items-center justify-center lg:justify-start gap-2 mb-6 lg:mb-10 text-gray-400">
+                  <MapPin size={14} className="text-pink-400" />
+                  <span className="text-[10px] md:text-xs font-bold uppercase tracking-[0.2em]">
+                    {storeSettings.location}
+                  </span>
+                </div>
+              )}
+              {storeSettings.heroDescription && (
+                <p className={`${heroDescClass} text-gray-500 mb-6 lg:mb-12 max-w-sm sm:max-w-md mx-auto lg:mx-0 leading-relaxed font-light px-8 sm:px-0`}>
+                  {storeSettings.heroDescription}
+                </p>
+              )}
 
               <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3 md:gap-4 px-8 sm:px-0 mb-8">
                 <motion.a
@@ -1040,13 +1211,13 @@ export default function App() {
                 onClick={() =>
                   setPreviewModal({
                     src: activeHeroImage,
-                    alt: activeHeroProduct.name,
+                    alt: activeHeroProduct?.name || storeSettings.storeName,
                     product: activeHeroProduct,
                   })
                 }
                 className="relative w-full h-full overflow-hidden rounded-[2rem] md:rounded-[4rem] shadow-3xl bg-gray-100 cursor-pointer flex flex-col"
               >
-                {activeHeroHasPromo && (
+                {activeHeroHasPromo && activeHeroProduct && (
                   <div className="shrink-0 z-20 bg-gradient-to-r from-pink-600 to-rose-500 text-white px-5 sm:px-7 py-3 flex flex-wrap items-center justify-between gap-2 shadow-md">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="inline-flex items-center gap-1 bg-white text-pink-600 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider shrink-0">
@@ -1077,9 +1248,9 @@ export default function App() {
                 <div className="relative flex-1 min-h-0 overflow-hidden bg-gray-100">
                   <AnimatePresence mode="wait">
                     <motion.img
-                      key={`${safeHeroIndex}-${activeHeroProduct.id}-${activeHeroImage}`}
+                      key={`${safeHeroIndex}-${activeHeroProduct?.id || 'default'}-${activeHeroImage}`}
                       src={getImageUrl(activeHeroImage)}
-                      alt={activeHeroProduct.name}
+                      alt={activeHeroProduct?.name || storeSettings.storeName}
                       initial={{ opacity: 0.25, scale: 1.03 }}
                       animate={{ opacity: 1, scale: 1 }}
                       exit={{ opacity: 0.25 }}
@@ -1100,23 +1271,25 @@ export default function App() {
 
                   <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/65 via-black/25 to-transparent" />
 
-                  <div className="absolute bottom-4 left-4 sm:bottom-6 sm:left-7 z-10 max-w-[65%] sm:max-w-[70%] bg-black/55 backdrop-blur-md text-white px-3.5 py-2 rounded-2xl border border-white/15 flex items-center gap-2.5">
-                    <div className="w-7 h-7 rounded-full bg-pink-500 text-white flex items-center justify-center shrink-0">
-                      <ShoppingCart size={13} />
+                  {activeHeroProduct && (
+                    <div className="absolute bottom-4 left-4 sm:bottom-6 sm:left-7 z-10 max-w-[65%] sm:max-w-[70%] bg-black/55 backdrop-blur-md text-white px-3.5 py-2 rounded-2xl border border-white/15 flex items-center gap-2.5">
+                      <div className="w-7 h-7 rounded-full bg-pink-500 text-white flex items-center justify-center shrink-0">
+                        <ShoppingCart size={13} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[11px] sm:text-xs font-bold truncate">
+                          {activeHeroProduct.name}
+                        </p>
+                        <p className="text-[10px] text-pink-200 font-semibold tabular-nums">
+                          R${' '}
+                          {activeHeroProduct.price.toLocaleString('pt-BR', {
+                            minimumFractionDigits: 2,
+                          })}{' '}
+                          · Clique para adicionar
+                        </p>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-[11px] sm:text-xs font-bold truncate">
-                        {activeHeroProduct.name}
-                      </p>
-                      <p className="text-[10px] text-pink-200 font-semibold tabular-nums">
-                        R${' '}
-                        {activeHeroProduct.price.toLocaleString('pt-BR', {
-                          minimumFractionDigits: 2,
-                        })}{' '}
-                        · Clique para adicionar
-                      </p>
-                    </div>
-                  </div>
+                  )}
 
                   {heroProducts.length > 1 && (
                     <>
@@ -1199,13 +1372,23 @@ export default function App() {
           </div>
         </div>
 
-        <section className="max-w-7xl mx-auto pt-16 md:pt-24 px-4 sm:px-6 md:px-12 pb-16">
+        <section className="max-w-7xl mx-auto pt-16 md:pt-24 px-4 sm:px-6 md:px-12 pb-16 relative">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => openAdminTab('store')}
+              className="absolute top-6 right-4 sm:right-6 md:right-12 flex items-center gap-1.5 bg-gray-100 hover:bg-pink-500 hover:text-white text-gray-700 px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider transition-colors"
+            >
+              <Pencil size={11} />
+              Editar Catálogo &amp; Categorias
+            </button>
+          )}
           <div className="text-center mb-12 md:mb-16">
-            <h2 className="text-3xl md:text-5xl font-display font-bold tracking-tight uppercase mb-4">
-              {storeSettings.catalogTitle || 'Escolha seu Tema'}
+            <h2 className={`${sectionTitleClass} font-display font-bold tracking-tight uppercase mb-4`}>
+              {storeSettings.catalogTitle ?? 'Escolha seu Tema'}
             </h2>
             <p className="text-gray-400 text-[10px] md:text-xs font-bold uppercase tracking-[0.2em]">
-              {storeSettings.catalogSubtitle || 'Kits completos prontos para a sua festa'}
+              {storeSettings.catalogSubtitle ?? 'Kits completos prontos para a sua festa'}
             </p>
             <div className="w-12 md:w-16 h-1 bg-pink-500 mx-auto mt-6 rounded-full" />
           </div>
@@ -1219,11 +1402,14 @@ export default function App() {
                   onAddToCart={handleAddToCart}
                   onImageClick={(src, alt) => setPreviewModal({ src, alt, product })}
                   isAdmin={isAdmin}
+                  cardTitleSize={storeSettings.cardTitleSize}
+                  cardDescSize={storeSettings.cardDescSize}
                   onEditClick={(prod) => {
                     setAdminInitialTab('products');
                     setAdminEditingProduct(prod);
                     setIsAdminModalOpen(true);
                   }}
+                  onDeleteClick={(prod) => void handleDeleteProductFromCatalog(prod)}
                 />
               ))}
             </AnimatePresence>
@@ -1232,64 +1418,87 @@ export default function App() {
           {filteredProducts.length === 0 && (
             <div className="py-20 text-center">
               <p className="text-gray-400 text-xl font-medium">
-                Nenhum tema encontrado para sua busca.
+                {products.length === 0
+                  ? 'Nenhum kit cadastrado no momento.'
+                  : 'Nenhum tema encontrado para sua busca.'}
               </p>
-              <button
-                onClick={() => {
-                  setSearchQuery('');
-                  setSelectedCategory('Todos');
-                }}
-                className="mt-4 text-black font-bold underline"
-              >
-                Limpar todos os filtros
-              </button>
+              {products.length > 0 && (
+                <button
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSelectedCategory('Todos');
+                  }}
+                  className="mt-4 text-black font-bold underline"
+                >
+                  Limpar todos os filtros
+                </button>
+              )}
             </div>
           )}
         </section>
 
-        <section id="como-funciona" className="bg-white py-16 md:py-24 px-4 sm:px-12 relative">
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={() => openAdminTab('store')}
-              className="absolute top-6 right-6 flex items-center gap-1.5 bg-gray-100 hover:bg-pink-500 hover:text-white text-gray-700 px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider transition-colors"
-            >
-              <Pencil size={11} />
-              Editar Passos
-            </button>
-          )}
-          <div className="max-w-7xl mx-auto text-center mb-12 md:mb-16 px-4">
-            <h2 className="text-3xl md:text-4xl font-display font-bold tracking-tight uppercase mb-4 text-gray-900">
-              {storeSettings.howItWorksTitle || 'Como Funciona'}
-            </h2>
-            <p className="text-gray-400 text-[10px] md:text-xs font-bold uppercase tracking-[0.3em]">
-              {storeSettings.howItWorksSubtitle || 'Locação simples e sem complicação'}
-            </p>
-          </div>
-
-          <div className="max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 md:gap-12">
-            {howItWorksSteps.map((item, idx) => (
-              <div
-                key={idx}
-                className="relative p-6 md:p-8 bg-gray-50 rounded-[2rem] md:rounded-[2.5rem] border border-gray-100 hover:border-pink-200 transition-colors group"
+        {(howItWorksSteps.length > 0 || isAdmin) && (
+          <section id="como-funciona" className="bg-white py-16 md:py-24 px-4 sm:px-12 relative">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => openAdminTab('store')}
+                className="absolute top-6 right-6 flex items-center gap-1.5 bg-gray-100 hover:bg-pink-500 hover:text-white text-gray-700 px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider transition-colors"
               >
-                <span className="text-4xl md:text-5xl font-display font-black text-pink-500 absolute top-4 right-6 group-hover:text-pink-600 transition-colors">
-                  {item.step}
-                </span>
-                <h3 className="text-lg md:text-xl font-bold uppercase tracking-tight mb-4 pr-12 relative z-10">
-                  {item.title}
-                </h3>
-                <p className="text-gray-500 text-xs md:text-sm leading-relaxed relative z-10">
-                  {item.desc}
-                </p>
+                <Pencil size={11} />
+                Editar Passos
+              </button>
+            )}
+            <div className="max-w-7xl mx-auto text-center mb-12 md:mb-16 px-4">
+              <h2 className={`${sectionTitleClass} font-display font-bold tracking-tight uppercase mb-4 text-gray-900`}>
+                {storeSettings.howItWorksTitle ?? 'Como Funciona'}
+              </h2>
+              <p className="text-gray-400 text-[10px] md:text-xs font-bold uppercase tracking-[0.3em]">
+                {storeSettings.howItWorksSubtitle ?? 'Locação simples e sem complicação'}
+              </p>
+            </div>
+
+            {howItWorksSteps.length === 0 ? (
+              <p className="text-center text-xs text-gray-400">
+                Nenhum passo ativo. Adicione passos em &quot;Editar Passos&quot; no Painel Admin.
+              </p>
+            ) : (
+              <div className="max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 md:gap-12">
+                {howItWorksSteps.map((item, idx) => (
+                  <div
+                    key={idx}
+                    className="relative p-6 md:p-8 bg-gray-50 rounded-[2rem] md:rounded-[2.5rem] border border-gray-100 hover:border-pink-200 transition-colors group"
+                  >
+                    <span className="text-4xl md:text-5xl font-display font-black text-pink-500 absolute top-4 right-6 group-hover:text-pink-600 transition-colors">
+                      {item.step}
+                    </span>
+                    <h3 className="text-lg md:text-xl font-bold uppercase tracking-tight mb-4 pr-12 relative z-10">
+                      {item.title}
+                    </h3>
+                    <p className="text-gray-500 text-xs md:text-sm leading-relaxed relative z-10">
+                      {item.desc}
+                    </p>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </section>
+            )}
+          </section>
+        )}
 
         <div id="depoimentos">
           <Testimonials
             reviews={reviews}
+            title={storeSettings.testimonialsTitle}
+            sectionTitleSize={storeSettings.sectionTitleSize}
+            isAdmin={isAdmin}
+            onEditSection={() => openAdminTab('store')}
+            onEditReview={(rev) => {
+              setAdminInitialTab('reviews');
+              setAdminEditingProduct(null);
+              setAdminEditingReview(rev);
+              setIsAdminModalOpen(true);
+            }}
+            onDeleteReview={(rev) => void handleDeleteReviewFromSection(rev)}
             onAddFeedback={() => {
               if (!userProfile) {
                 setAuthModalSubtitle('Entre na sua conta para publicar um depoimento.');
@@ -1302,25 +1511,49 @@ export default function App() {
         </div>
       </main>
 
-      <footer id="contato" className="bg-white py-20 md:py-24 px-6 md:px-12 border-t border-gray-100">
+      <footer id="contato" className="bg-white py-20 md:py-24 px-6 md:px-12 border-t border-gray-100 relative">
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => openAdminTab('store')}
+            className="absolute top-6 right-6 flex items-center gap-1.5 bg-gray-100 hover:bg-pink-500 hover:text-white text-gray-700 px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider transition-colors"
+          >
+            <Pencil size={11} />
+            Editar Rodapé &amp; Contato
+          </button>
+        )}
         <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-12 md:gap-8 items-start">
           <div className="flex flex-col items-center md:items-start text-center md:text-left">
-            <span className="text-3xl md:text-4xl font-display font-black text-gray-900 tracking-tighter uppercase leading-none">
-              {storeSettings.storeName}
-            </span>
-            <span className="text-[10px] md:text-xs font-bold tracking-[0.4em] text-pink-500 uppercase mt-2">
-              {storeSettings.storeSubtitle}
-            </span>
+            {storeSettings.logoUrl && storeSettings.logoDisplayMode !== 'text_only' && (
+              <img
+                src={getImageUrl(storeSettings.logoUrl)}
+                alt={storeSettings.storeName}
+                style={{ height: `${Math.min(72, Math.max(28, storeSettings.logoHeight || 44))}px` }}
+                className="w-auto max-w-[200px] object-contain mb-3"
+                referrerPolicy="no-referrer"
+              />
+            )}
+            {(!storeSettings.logoUrl || storeSettings.logoDisplayMode !== 'logo_only') && (
+              <>
+                <span className="text-3xl md:text-4xl font-display font-black text-gray-900 tracking-tighter uppercase leading-none">
+                  {storeSettings.storeName}
+                </span>
+                <span className="text-[10px] md:text-xs font-bold tracking-[0.4em] text-pink-500 uppercase mt-2">
+                  {storeSettings.storeSubtitle}
+                </span>
+              </>
+            )}
             <div className="mt-6 flex items-center gap-2 text-gray-400">
               <MapPin size={14} className="text-pink-400" />
               <span className="text-[10px] font-bold uppercase tracking-widest text-gray-500">
                 {storeSettings.location}
               </span>
             </div>
-            <p className="mt-4 text-sm md:text-base text-gray-400 max-w-xs leading-relaxed font-light">
-              {storeSettings.footerDescription ||
-                'Soluções criativas e elegantes para tornar sua festa inesquecível. Praticidade que encanta.'}
-            </p>
+            {(storeSettings.footerDescription ?? DEFAULT_STORE_SETTINGS.footerDescription) && (
+              <p className="mt-4 text-sm md:text-base text-gray-400 max-w-xs leading-relaxed font-light">
+                {storeSettings.footerDescription ?? DEFAULT_STORE_SETTINGS.footerDescription}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-col items-center justify-center">
@@ -1328,14 +1561,16 @@ export default function App() {
               Nossas Redes
             </h4>
             <div className="flex gap-4 md:gap-6">
-              <a
-                href={sanitizeExternalUrl(storeSettings.instagramUrl, '#')}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-14 h-14 bg-gray-50 rounded-2xl flex items-center justify-center text-gray-400 hover:text-pink-500 hover:bg-pink-50 transition-all duration-300 border border-gray-100 shadow-sm hover:shadow-pink-100"
-              >
-                <Instagram size={24} />
-              </a>
+              {storeSettings.instagramUrl && (
+                <a
+                  href={sanitizeExternalUrl(storeSettings.instagramUrl, '#')}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-14 h-14 bg-gray-50 rounded-2xl flex items-center justify-center text-gray-400 hover:text-pink-500 hover:bg-pink-50 transition-all duration-300 border border-gray-100 shadow-sm hover:shadow-pink-100"
+                >
+                  <Instagram size={24} />
+                </a>
+              )}
               {sanitizeMailtoEmail(storeSettings.contactEmail) && (
                 <a
                   href={`mailto:${sanitizeMailtoEmail(storeSettings.contactEmail)}`}
@@ -1348,16 +1583,29 @@ export default function App() {
           </div>
 
           <div className="flex flex-col items-center md:items-end md:text-right">
-            <h4 className="text-[10px] font-black tracking-[0.3em] uppercase text-gray-300 mb-8">
-              Desenvolvimento
-            </h4>
-            <p className="text-[10px] text-gray-400 font-bold uppercase tracking-widest mb-2">
-              PROJETO BY
-            </p>
-            <p className="text-xl font-black tracking-tighter text-gray-900">B.J.C</p>
-            <p className="mt-8 text-[10px] text-gray-300 font-medium uppercase tracking-[0.2em]">
-              {storeSettings.footerCopyright || '© 2024 TODOS OS DIREITOS RESERVADOS'}
-            </p>
+            {(storeSettings.footerDevLabel ?? 'PROJETO BY') ||
+            (storeSettings.footerDevName ?? 'B.J.C') ? (
+              <>
+                <h4 className="text-[10px] font-black tracking-[0.3em] uppercase text-gray-300 mb-8">
+                  Desenvolvimento
+                </h4>
+                {(storeSettings.footerDevLabel ?? 'PROJETO BY') && (
+                  <p className="text-[10px] text-gray-400 font-bold uppercase tracking-widest mb-2">
+                    {storeSettings.footerDevLabel ?? 'PROJETO BY'}
+                  </p>
+                )}
+                {(storeSettings.footerDevName ?? 'B.J.C') && (
+                  <p className="text-xl font-black tracking-tighter text-gray-900">
+                    {storeSettings.footerDevName ?? 'B.J.C'}
+                  </p>
+                )}
+              </>
+            ) : null}
+            {(storeSettings.footerCopyright ?? DEFAULT_STORE_SETTINGS.footerCopyright) && (
+              <p className="mt-8 text-[10px] text-gray-300 font-medium uppercase tracking-[0.2em]">
+                {storeSettings.footerCopyright ?? DEFAULT_STORE_SETTINGS.footerCopyright}
+              </p>
+            )}
           </div>
         </div>
       </footer>
@@ -1371,6 +1619,7 @@ export default function App() {
         storeLocation={storeSettings.location}
         onRemove={handleRemoveFromCart}
         onUpdateQuantity={handleUpdateQuantity}
+        onUpdateItemDetails={handleUpdateItemDetails}
         whatsappNumber={storeSettings.whatsappNumber}
         userProfile={userProfile}
         onOpenAuth={(subtitle) => {
@@ -1443,6 +1692,7 @@ export default function App() {
         onClose={() => setIsOrdersModalOpen(false)}
         orders={userOrders}
         storeLocation={storeSettings.location}
+        whatsappNumber={storeSettings.whatsappNumber}
         onReorder={handleReorder}
         onDeleteOrder={(id) => void handleDeleteUserOrder(id)}
         onRequestCancellation={handleRequestCancellation}
@@ -1454,6 +1704,7 @@ export default function App() {
           onClose={() => {
             setIsAdminModalOpen(false);
             setAdminEditingProduct(null);
+            setAdminEditingReview(null);
           }}
           products={products}
           isUsingFallbackProducts={isUsingFallbackProducts}
@@ -1466,6 +1717,7 @@ export default function App() {
           users={allUsers}
           currentAdmin={userProfile}
           initialEditingProduct={adminEditingProduct}
+          initialEditingReview={adminEditingReview}
           initialTab={adminInitialTab}
         />
       )}

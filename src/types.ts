@@ -19,6 +19,8 @@ export interface Product {
 
 export interface CartItem extends Product {
   quantity: number;
+  itemNotes?: string;
+  wantsPhoto?: boolean;
 }
 
 export interface Review {
@@ -38,9 +40,23 @@ export interface HowItWorksStep {
 
 export type NotificationSoundId = 'chime' | 'party' | 'crystal' | 'pop' | 'bell' | 'silent';
 
+export type TextSizeOption = 'sm' | 'md' | 'lg' | 'xl';
+
+export type LogoDisplayMode = 'both' | 'logo_only' | 'text_only';
+
 export interface StoreSettings {
   storeName: string;
   storeSubtitle: string;
+  logoUrl?: string;
+  logoDisplayMode?: LogoDisplayMode;
+  logoHeight?: number;
+  fontScale?: number;
+  brandTitleSize?: TextSizeOption;
+  heroTitleSize?: TextSizeOption;
+  heroDescSize?: TextSizeOption;
+  sectionTitleSize?: TextSizeOption;
+  cardTitleSize?: TextSizeOption;
+  cardDescSize?: TextSizeOption;
   heroBadge: string;
   heroTitleLine1: string;
   heroTitleLine2: string;
@@ -57,17 +73,22 @@ export interface StoreSettings {
   howItWorksTitle?: string;
   howItWorksSubtitle?: string;
   howItWorksSteps?: HowItWorksStep[];
+  testimonialsTitle?: string;
   location: string;
   whatsappNumber: string;
   contactEmail: string;
   instagramUrl: string;
   footerDescription?: string;
   footerCopyright?: string;
+  footerDevLabel?: string;
+  footerDevName?: string;
   categories: string[];
   notificationSound?: NotificationSoundId;
   announcementTitle?: string;
   announcementMessage?: string;
   announcementSentAt?: string;
+  catalogInitialized?: boolean;
+  reviewsInitialized?: boolean;
 }
 
 export type OrderStatus =
@@ -85,6 +106,7 @@ export type FulfillmentType = 'pickup' | 'delivery';
 
 export interface SavedOrder {
   id: string;
+  orderNumber?: string;
   userId: string;
   customerName: string;
   customerEmail: string;

@@ -17,9 +17,10 @@ import {
   Settings,
   LogIn,
   Bell,
+  Pencil,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { UserProfile } from '../types';
+import { LogoDisplayMode, TextSizeOption, UserProfile } from '../types';
 import { getImageUrl } from '../utils/image';
 import { sanitizeExternalUrl, sanitizeMailtoEmail } from '../utils/security';
 import PWAInstallButton from './PWAInstallButton';
@@ -27,6 +28,11 @@ import PWAInstallButton from './PWAInstallButton';
 interface NavbarProps {
   storeName: string;
   storeSubtitle: string;
+  logoUrl?: string;
+  logoDisplayMode?: LogoDisplayMode;
+  logoHeight?: number;
+  brandTitleSize?: TextSizeOption;
+  onEditBrand?: () => void;
   contactEmail: string;
   instagramUrl: string;
   cartCount: number;
@@ -46,6 +52,11 @@ interface NavbarProps {
 export default function Navbar({
   storeName,
   storeSubtitle,
+  logoUrl,
+  logoDisplayMode = 'both',
+  logoHeight = 44,
+  brandTitleSize = 'md',
+  onEditBrand,
   contactEmail,
   instagramUrl,
   cartCount,
@@ -68,6 +79,17 @@ export default function Navbar({
   const isAdmin = userProfile?.role === 'admin';
   const safeInstagramUrl = sanitizeExternalUrl(instagramUrl, '#');
   const safeEmail = sanitizeMailtoEmail(contactEmail);
+  const hasLogo = Boolean(logoUrl && logoUrl.trim());
+  const showLogo = hasLogo && logoDisplayMode !== 'text_only';
+  const showBrandText = !hasLogo || logoDisplayMode !== 'logo_only';
+  const brandSizeClass =
+    brandTitleSize === 'sm'
+      ? 'text-sm sm:text-lg md:text-2xl'
+      : brandTitleSize === 'lg'
+        ? 'text-lg sm:text-3xl md:text-4xl'
+        : brandTitleSize === 'xl'
+          ? 'text-xl sm:text-4xl md:text-5xl'
+          : 'text-base sm:text-2xl md:text-3xl';
 
   return (
     <header className="sticky top-0 z-50 w-full font-sans">
@@ -94,13 +116,46 @@ export default function Navbar({
           </div>
         </div>
 
-        <div className="flex flex-col items-center flex-1">
-          <span className="text-base sm:text-2xl md:text-3xl font-display font-black tracking-tighter text-gray-900 cursor-pointer uppercase leading-none text-center">
-            {storeName}
-          </span>
-          <span className="text-[6px] md:text-[10px] font-black tracking-[0.4em] text-pink-500 uppercase mt-0.5 md:mt-2 text-center">
-            {storeSubtitle}
-          </span>
+        <div className="relative flex flex-col items-center justify-center flex-1 group/brand">
+          <div
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            className="flex items-center justify-center gap-2.5 cursor-pointer"
+          >
+            {showLogo && (
+              <img
+                src={getImageUrl(logoUrl)}
+                alt={storeName}
+                style={{ height: `${Math.min(72, Math.max(24, logoHeight))}px` }}
+                className="w-auto max-w-[160px] object-contain shrink-0"
+                referrerPolicy="no-referrer"
+              />
+            )}
+            {showBrandText && (
+              <div className="flex flex-col items-center">
+                <span
+                  className={`${brandSizeClass} font-display font-black tracking-tighter text-gray-900 uppercase leading-none text-center`}
+                >
+                  {storeName}
+                </span>
+                {storeSubtitle && (
+                  <span className="text-[6px] md:text-[10px] font-black tracking-[0.4em] text-pink-500 uppercase mt-0.5 md:mt-1.5 text-center">
+                    {storeSubtitle}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          {isAdmin && onEditBrand && (
+            <button
+              type="button"
+              onClick={onEditBrand}
+              title="Alterar logo, nome ou fontes"
+              className="hidden sm:inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-gray-100 hover:bg-pink-500 text-gray-500 hover:text-white text-[9px] font-bold uppercase tracking-wider opacity-0 group-hover/brand:opacity-100 transition-all"
+            >
+              <Pencil size={10} />
+              Logo / Fonte
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 md:gap-4 flex-1 justify-end">

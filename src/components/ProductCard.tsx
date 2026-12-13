@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Plus, Minus, ShoppingCart, Pencil } from 'lucide-react';
+import { Plus, Minus, ShoppingCart, Pencil, Trash2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useState } from 'react';
-import { Product } from '../types';
+import { Product, TextSizeOption } from '../types';
 import { getImageUrl, getGoogleDriveFallbackUrl } from '../utils/image';
 import { normalizeProductStock } from '../services/firebaseService';
 
@@ -16,6 +16,9 @@ interface ProductCardProps {
   onImageClick?: (image: string, name: string) => void;
   isAdmin?: boolean;
   onEditClick?: (product: Product) => void;
+  onDeleteClick?: (product: Product) => void;
+  cardTitleSize?: TextSizeOption;
+  cardDescSize?: TextSizeOption;
   key?: string | number;
 }
 
@@ -25,9 +28,13 @@ export default function ProductCard({
   onImageClick,
   isAdmin,
   onEditClick,
+  onDeleteClick,
+  cardTitleSize = 'md',
+  cardDescSize = 'md',
 }: ProductCardProps) {
   const maxStock = normalizeProductStock(product.stock);
   const [quantity, setQuantity] = useState(1);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const effectiveQuantity = maxStock === 0 ? 0 : Math.min(quantity, maxStock);
   const hasPromo =
     typeof product.originalPrice === 'number' &&
@@ -98,24 +105,63 @@ export default function ProductCard({
             {product.category}
           </span>
         </div>
-        {isAdmin && onEditClick && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onEditClick(product);
-            }}
-            className="absolute top-3 right-3 md:top-4 md:right-4 z-20 flex items-center gap-1.5 bg-black/85 hover:bg-pink-500 text-white px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider shadow-lg transition-colors"
+        {isAdmin && (onEditClick || onDeleteClick) && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute top-3 right-3 md:top-4 md:right-4 z-20 flex items-center gap-1.5"
           >
-            <Pencil size={12} />
-            Editar
-          </button>
+            {onEditClick && (
+              <button
+                type="button"
+                onClick={() => onEditClick(product)}
+                className="flex items-center gap-1.5 bg-black/85 hover:bg-pink-500 text-white px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider shadow-lg transition-colors"
+              >
+                <Pencil size={12} />
+                Editar
+              </button>
+            )}
+            {onDeleteClick && (
+              confirmingDelete ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmingDelete(false);
+                    onDeleteClick(product);
+                  }}
+                  onMouseLeave={() => setConfirmingDelete(false)}
+                  className="flex items-center gap-1 bg-red-600 hover:bg-red-700 text-white px-2.5 py-1.5 rounded-full text-[10px] font-black uppercase tracking-wider shadow-lg transition-colors"
+                >
+                  Confirmar?
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete(true)}
+                  aria-label="Excluir kit"
+                  title="Excluir kit"
+                  className="p-1.5 bg-black/85 hover:bg-red-600 text-white rounded-full shadow-lg transition-colors"
+                >
+                  <Trash2 size={12} />
+                </button>
+              )
+            )}
+          </div>
         )}
       </div>
 
       <div className="p-5 md:p-8 flex flex-col flex-1">
         <div className="flex justify-between items-start mb-2 gap-2 md:gap-4">
-          <h3 className="text-sm md:text-lg font-bold text-gray-900 leading-tight">
+          <h3
+            className={`${
+              cardTitleSize === 'sm'
+                ? 'text-xs md:text-base'
+                : cardTitleSize === 'lg'
+                  ? 'text-base md:text-xl'
+                  : cardTitleSize === 'xl'
+                    ? 'text-lg md:text-2xl'
+                    : 'text-sm md:text-lg'
+            } font-bold text-gray-900 leading-tight`}
+          >
             {product.name}
           </h3>
           <div className="text-right shrink-0">
@@ -140,7 +186,17 @@ export default function ProductCard({
             </span>
           </div>
         </div>
-        <p className="text-[10px] md:text-sm text-gray-500 mb-3 line-clamp-2">
+        <p
+          className={`${
+            cardDescSize === 'sm'
+              ? 'text-[10px] md:text-xs'
+              : cardDescSize === 'lg'
+                ? 'text-xs md:text-base'
+                : cardDescSize === 'xl'
+                  ? 'text-sm md:text-lg'
+                  : 'text-[11px] md:text-sm'
+          } text-gray-500 mb-3 line-clamp-2`}
+        >
           {product.description}
         </p>
         <p
