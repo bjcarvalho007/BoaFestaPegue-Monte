@@ -132,16 +132,16 @@ export function syncDocumentPwaBranding(settings: StoreSettings): string {
   const sig = computeLogoSignature(settings);
   if (typeof document === 'undefined') return sig;
 
-  const fullTitle = settings.storeSubtitle
-    ? `${settings.storeName} - ${settings.storeSubtitle}`
-    : settings.storeName;
-  if (fullTitle) {
-    document.title = fullTitle;
+  const cleanTitle = (settings.storeName || 'Boa Festa')
+    .trim()
+    .replace(/\s*!+$/, '');
+  if (cleanTitle) {
+    document.title = cleanTitle;
   }
 
   const appleTitle = document.getElementById('app-apple-title') as HTMLMetaElement | null;
-  if (appleTitle && settings.storeName) {
-    appleTitle.content = settings.storeName.trim().slice(0, 24);
+  if (appleTitle && cleanTitle) {
+    appleTitle.content = cleanTitle.slice(0, 24);
   }
 
   const isDefaultSig = sig === DEFAULT_LOGO_VERSION;

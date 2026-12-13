@@ -105,10 +105,9 @@ function inferImageMimeType(source: string): string {
 
 export async function buildDynamicManifest() {
   const branding = await fetchStoreBranding(true);
-  const fullName = branding.storeSubtitle
-    ? `${branding.storeName} - ${branding.storeSubtitle}`
-    : branding.storeName;
-  const shortName = branding.storeName.trim().slice(0, 12) || 'Boa Festa';
+  const cleanName = branding.storeName.trim().replace(/\s*!+$/, '') || 'Boa Festa';
+  const fullName = cleanName;
+  const shortName = cleanName.slice(0, 12) || 'Boa Festa';
   const isCustomRemoteOrData =
     Boolean(branding.logoUrl) &&
     branding.logoUrl !== DEFAULT_LOGO_ASSET &&
