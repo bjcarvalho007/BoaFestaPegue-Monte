@@ -12,6 +12,7 @@ import Cart from './components/Cart';
 import Testimonials from './components/Testimonials';
 import FloatingWhatsApp from './components/FloatingWhatsApp';
 import FloatingCartButton from './components/FloatingCartButton';
+import FloatingScrollTop from './components/FloatingScrollTop';
 import ReviewForm from './components/ReviewForm';
 import ImageModal from './components/ImageModal';
 import AuthModal from './components/AuthModal';
@@ -109,6 +110,7 @@ import {
   Megaphone,
   BellRing,
   X,
+  Search,
 } from 'lucide-react';
 
 const DISMISSED_ANNOUNCEMENT_KEY = 'boa_festa_dismissed_announcement_v1';
@@ -1018,7 +1020,6 @@ export default function App() {
         instagramUrl={storeSettings.instagramUrl}
         cartCount={cartItems.reduce((acc, item) => acc + item.quantity, 0)}
         onCartClick={() => setIsCartOpen(true)}
-        onSearch={setSearchQuery}
         userProfile={userProfile}
         onOpenAuth={() => {
           setAuthModalSubtitle(undefined);
@@ -1421,50 +1422,122 @@ export default function App() {
           </div>
         </section>
 
-        <div
+        <section
           id="catalogo"
-          className="bg-white border-y border-gray-100 py-4 px-4 overflow-x-auto no-scrollbar sticky top-[68px] md:top-[88px] z-40 backdrop-blur-md bg-white/95"
+          className="scroll-mt-24 bg-gradient-to-b from-pink-50/90 via-rose-50/40 to-white border-y border-pink-200/80 py-6 md:py-8 px-4 sm:px-6 md:px-12 shadow-sm"
         >
-          <div className="max-w-7xl mx-auto flex items-center justify-start md:justify-center gap-6 md:gap-10 min-w-max px-2 md:px-0">
-            {categories.map((cat) => (
-              <button
-                key={cat}
-                onClick={() => setSelectedCategory(cat)}
-                className={`relative py-3 px-1 text-[10px] md:text-xs font-bold uppercase tracking-widest transition-all ${
-                  selectedCategory === cat ? 'text-pink-500' : 'text-gray-400 hover:text-black'
-                }`}
-              >
-                {cat}
-                {selectedCategory === cat && (
-                  <motion.div
-                    layoutId="activeCategory"
-                    className="absolute bottom-0 left-0 right-0 h-0.5 bg-pink-500"
-                  />
-                )}
-              </button>
-            ))}
-          </div>
-        </div>
+          <div className="max-w-7xl mx-auto space-y-5">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div>
+                <p className="text-[11px] font-black uppercase tracking-[0.25em] text-pink-600 mb-1">
+                  Encontre seu produto ideal
+                </p>
+                <p className="text-xs sm:text-sm text-gray-600">
+                  Pesquise pelo nome ou escolha uma categoria abaixo
+                </p>
+              </div>
 
-        <section className="max-w-7xl mx-auto pt-16 md:pt-24 px-4 sm:px-6 md:px-12 pb-16 relative">
+              <div className="relative w-full md:max-w-md">
+                <Search
+                  size={18}
+                  className="absolute left-4 top-1/2 -translate-y-1/2 text-pink-500 pointer-events-none"
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar tema ou produto..."
+                  aria-label="Buscar tema ou produto"
+                  className="w-full bg-white border-2 border-pink-200 focus:border-pink-500 focus:ring-4 focus:ring-pink-100 rounded-2xl pl-11 pr-10 py-3 text-sm font-medium text-gray-900 placeholder:text-gray-400 outline-none shadow-sm transition-all"
+                />
+                {searchQuery.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Limpar busca"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-pink-50 hover:bg-pink-100 text-pink-600 flex items-center justify-center transition-colors"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+              {categories.map((cat) => {
+                const isSelected = selectedCategory === cat;
+                const categoryCount =
+                  cat === 'Todos'
+                    ? products.length
+                    : products.filter((p) => p.category === cat).length;
+
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-2xl text-xs font-extrabold uppercase tracking-wider border transition-all active:scale-95 ${
+                      isSelected
+                        ? 'bg-pink-500 hover:bg-pink-600 text-white border-pink-600 shadow-lg shadow-pink-200 ring-2 ring-pink-300/70'
+                        : 'bg-white hover:bg-pink-100 text-pink-700 border-pink-200 hover:border-pink-400 shadow-xs'
+                    }`}
+                  >
+                    <span>{cat}</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded-lg text-[10px] font-black tabular-nums ${
+                        isSelected
+                          ? 'bg-white/25 text-white'
+                          : 'bg-pink-100 text-pink-600'
+                      }`}
+                    >
+                      {categoryCount}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        <section className="max-w-7xl mx-auto pt-12 md:pt-16 px-4 sm:px-6 md:px-12 pb-16 relative">
           {isAdmin && (
             <button
               type="button"
               onClick={() => openAdminTab('store')}
-              className="absolute top-6 right-4 sm:right-6 md:right-12 flex items-center gap-1.5 bg-gray-100 hover:bg-pink-500 hover:text-white text-gray-700 px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider transition-colors"
+              className="absolute top-5 right-4 sm:right-6 md:right-12 flex items-center gap-1.5 bg-gray-100 hover:bg-pink-500 hover:text-white text-gray-700 px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider transition-colors"
             >
               <Pencil size={11} />
               Editar Catálogo &amp; Categorias
             </button>
           )}
-          <div className="text-center mb-12 md:mb-16">
+          <div className="text-center mb-10 md:mb-14">
             <h2 className={`${sectionTitleClass} font-display font-bold tracking-tight uppercase mb-4`}>
               {storeSettings.catalogTitle ?? 'Escolha seu Tema'}
             </h2>
             <p className="text-gray-400 text-[10px] md:text-xs font-bold uppercase tracking-[0.2em]">
-              {storeSettings.catalogSubtitle ?? 'Kits completos prontos para a sua festa'}
+              {storeSettings.catalogSubtitle ?? 'Produtos personalizados prontos para a sua festa'}
             </p>
             <div className="w-12 md:w-16 h-1 bg-pink-500 mx-auto mt-6 rounded-full" />
+            {(selectedCategory !== 'Todos' || searchQuery.trim()) && (
+              <div className="mt-5 inline-flex flex-wrap items-center justify-center gap-2 bg-pink-50 border border-pink-200 px-4 py-2 rounded-2xl text-xs font-semibold text-pink-800">
+                <span>
+                  Mostrando <strong className="font-black tabular-nums">{filteredProducts.length}</strong>{' '}
+                  {filteredProducts.length === 1 ? 'resultado' : 'resultados'}
+                  {selectedCategory !== 'Todos' ? ` em "${selectedCategory}"` : ''}
+                  {searchQuery.trim() ? ` para "${searchQuery.trim()}"` : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSelectedCategory('Todos');
+                  }}
+                  className="text-pink-600 hover:text-pink-800 font-black underline ml-1"
+                >
+                  Limpar filtros
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8 md:gap-12 lg:gap-16">
@@ -1704,6 +1777,17 @@ export default function App() {
       />
 
       <FloatingWhatsApp whatsappNumber={storeSettings.whatsappNumber} />
+
+      <FloatingScrollTop
+        isHidden={
+          isCartOpen ||
+          isAdminModalOpen ||
+          isOrdersModalOpen ||
+          isProfileModalOpen ||
+          isAuthModalOpen ||
+          (isInstalled && (hasLogoUpdate || hasSwUpdate) && !dismissedLogoBanner)
+        }
+      />
 
       <FloatingCartButton
         cartCount={cartItems.reduce((acc, item) => acc + item.quantity, 0)}

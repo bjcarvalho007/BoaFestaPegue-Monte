@@ -6,7 +6,6 @@
 import { useState } from 'react';
 import {
   ShoppingCart,
-  Search,
   Menu,
   Instagram,
   X,
@@ -41,7 +40,6 @@ interface NavbarProps {
   instagramUrl: string;
   cartCount: number;
   onCartClick: () => void;
-  onSearch: (query: string) => void;
   userProfile: UserProfile | null;
   onOpenAuth: () => void;
   onOpenProfile: () => void;
@@ -69,7 +67,6 @@ export default function Navbar({
   instagramUrl,
   cartCount,
   onCartClick,
-  onSearch,
   userProfile,
   onOpenAuth,
   onOpenProfile,
@@ -82,7 +79,6 @@ export default function Navbar({
 }: NavbarProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
-  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
 
   const isAdmin = userProfile?.role === 'admin';
   const safeInstagramUrl = sanitizeExternalUrl(instagramUrl, '#');
@@ -170,26 +166,8 @@ export default function Navbar({
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 md:gap-4 flex-1 justify-end">
-          <div className="hidden xl:flex items-center bg-gray-50 rounded-full px-4 py-2.5 border border-gray-100 focus-within:border-pink-200 transition-all">
-            <Search className="text-gray-400" size={16} />
-            <input
-              type="text"
-              placeholder="Buscar tema..."
-              className="bg-transparent border-none text-xs ml-2.5 outline-none w-32 2xl:w-44"
-              onChange={(e) => onSearch(e.target.value)}
-            />
-          </div>
-
           <div className="flex items-center gap-1.5 sm:gap-2 md:gap-3">
             <PWAInstallButton variant="navbar" storeName={storeName} />
-
-            <button
-              className="xl:hidden p-1.5 sm:p-2 text-gray-600 hover:bg-gray-100 rounded-full transition-colors"
-              onClick={() => setIsMobileSearchOpen((prev) => !prev)}
-              aria-label="Buscar"
-            >
-              <Search size={18} />
-            </button>
 
             {isAdmin && pendingOrdersCount > 0 && (
               <button
@@ -367,34 +345,6 @@ export default function Navbar({
           </div>
         </div>
       </nav>
-
-      <AnimatePresence>
-        {isMobileSearchOpen && (
-          <motion.div
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            className="xl:hidden bg-white border-b border-gray-100 px-4 py-3 flex items-center gap-2"
-          >
-            <Search size={16} className="text-gray-400 shrink-0" />
-            <input
-              type="text"
-              autoFocus
-              placeholder="Buscar tema..."
-              onChange={(e) => onSearch(e.target.value)}
-              className="flex-1 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs outline-none focus:border-pink-300"
-            />
-            <button
-              type="button"
-              onClick={() => setIsMobileSearchOpen(false)}
-              className="p-1.5 text-gray-400 hover:text-gray-700"
-              aria-label="Fechar busca"
-            >
-              <X size={16} />
-            </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       <AnimatePresence>
         {isMenuOpen && (
