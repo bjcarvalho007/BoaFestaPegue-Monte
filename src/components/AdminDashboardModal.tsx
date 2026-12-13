@@ -97,6 +97,7 @@ import {
   setUserPreferredSound,
 } from '../utils/notificationSound';
 import { broadcastPushViaPush, notifyUserViaPush } from '../utils/pushClient';
+import { generateSquarePwaIconPng } from '../utils/pwaBranding';
 import NotificationSoundPicker from './NotificationSoundPicker';
 import DeviceNotificationToggle from './DeviceNotificationToggle';
 
@@ -347,9 +348,17 @@ export default function AdminDashboardModal({
   const handleLogoUpload = async (file: File) => {
     setIsUploadingLogo(true);
     try {
-      const url = await uploadKitImage(file, 'store-logo');
-      setSettingsForm((prev) => ({ ...prev, logoUrl: url }));
-      showToast('success', 'Logo carregado! Clique em Publicar Alterações para salvar no site.');
+      const [url, pwaPng] = await Promise.all([
+        uploadKitImage(file, 'store-logo'),
+        generateSquarePwaIconPng(file),
+      ]);
+      setSettingsForm((prev) => ({
+        ...prev,
+        logoUrl: url,
+        pwaIconUrl: pwaPng || prev.pwaIconUrl || '',
+        logoUpdatedAt: String(Date.now()),
+      }));
+      showToast('success', 'Logo carregado! Clique em Publicar Alterações para salvar no site e no ícone do app.');
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Erro ao processar a logo.');
     } finally {
@@ -471,12 +480,33 @@ export default function AdminDashboardModal({
         ? parsedCategories
         : ['Todos', ...parsedCategories];
 
+      const cleanLogoUrl = (settingsForm.logoUrl || '').trim();
+      const prevLogoUrl = (storeSettings.logoUrl || '').trim();
+      const logoChanged = cleanLogoUrl !== prevLogoUrl;
+
+      let nextPwaIconUrl = cleanLogoUrl ? (settingsForm.pwaIconUrl || '').trim() : '';
+      if (cleanLogoUrl && (logoChanged || !nextPwaIconUrl)) {
+        const generatedPng = await generateSquarePwaIconPng(cleanLogoUrl);
+        if (generatedPng) {
+          nextPwaIconUrl = generatedPng;
+        } else if (logoChanged) {
+          nextPwaIconUrl = '';
+        }
+      }
+
+      const nextLogoUpdatedAt = logoChanged
+        ? String(Date.now())
+        : settingsForm.logoUpdatedAt || storeSettings.logoUpdatedAt || (cleanLogoUrl ? String(Date.now()) : '');
+
       await saveStoreSettings({
         ...settingsForm,
+        logoUrl: cleanLogoUrl,
+        pwaIconUrl: nextPwaIconUrl,
+        logoUpdatedAt: nextLogoUpdatedAt,
         notificationSound: storeSoundDraft,
         categories: finalCategories,
       });
-      showToast('success', 'Todas as alterações do site foram publicadas!');
+      showToast('success', 'Todas as alterações do site e do ícone do app foram publicadas!');
     } catch {
       showToast('error', 'Erro ao salvar configurações. Publique as regras do Firestore no Firebase Console.');
     } finally {
@@ -2116,7 +2146,14 @@ export default function AdminDashboardModal({
                                 {settingsForm.logoUrl && (
                                   <button
                                     type="button"
-                                    onClick={() => setSettingsForm({ ...settingsForm, logoUrl: '' })}
+                                    onClick={() =>
+                                      setSettingsForm({
+                                        ...settingsForm,
+                                        logoUrl: '',
+                                        pwaIconUrl: '',
+                                        logoUpdatedAt: String(Date.now()),
+                                      })
+                                    }
                                     className="inline-flex items-center gap-1 bg-red-50 hover:bg-red-100 text-red-700 px-3 py-2 rounded-xl text-xs font-bold transition-colors"
                                   >
                                     <Trash2 size={13} />
@@ -2127,10 +2164,19 @@ export default function AdminDashboardModal({
                               <input
                                 type="text"
                                 value={settingsForm.logoUrl || ''}
-                                onChange={(e) => setSettingsForm({ ...settingsForm, logoUrl: e.target.value })}
+                                onChange={(e) =>
+                                  setSettingsForm({
+                                    ...settingsForm,
+                                    logoUrl: e.target.value,
+                                    pwaIconUrl: '',
+                                  })
+                                }
                                 placeholder="Ou cole o link da imagem / Google Drive da logo..."
                                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs outline-none focus:border-pink-400"
                               />
+                              <p className="text-[11px] text-slate-500">
+                                Esta logo também será usada como <strong>ícone do aplicativo instalado</strong> e nas notificações no celular.
+                              </p>
                             </div>
                           </div>
 

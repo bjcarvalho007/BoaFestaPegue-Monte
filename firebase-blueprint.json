@@ -44,6 +44,8 @@
         "storeName": { "type": "string", "maxLength": 100 },
         "storeSubtitle": { "type": "string", "maxLength": 100 },
         "logoUrl": { "type": "string", "maxLength": 400000 },
+        "pwaIconUrl": { "type": "string", "maxLength": 400000 },
+        "logoUpdatedAt": { "type": "string", "maxLength": 64 },
         "logoDisplayMode": { "type": "string", "enum": ["both", "logo_only", "text_only"] },
         "logoHeight": { "type": "number" },
         "fontScale": { "type": "number" },

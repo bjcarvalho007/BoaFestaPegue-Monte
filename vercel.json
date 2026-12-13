@@ -10,13 +10,17 @@
       ]
     },
     {
-      "source": "/(sw\\.js|sw-notifications\\.js)",
+      "source": "/(sw\\.js|sw-notifications\\.js|manifest\\.webmanifest|api/manifest)",
       "headers": [
         { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
       ]
     }
   ],
   "rewrites": [
+    {
+      "source": "/manifest.webmanifest",
+      "destination": "/api/manifest"
+    },
     {
       "source": "/((?!api/|.*\\.).*)",
       "destination": "/index.html"

@@ -98,6 +98,8 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   storeName: 'BOA FESTA',
   storeSubtitle: 'Pegue & Monte',
   logoUrl: '',
+  pwaIconUrl: '',
+  logoUpdatedAt: '',
   logoDisplayMode: 'both',
   logoHeight: 44,
   fontScale: 100,
@@ -800,6 +802,11 @@ export async function saveStoreSettings(settings: StoreSettings): Promise<void> 
   const safeLogoUrl = (settings.logoUrl || '').trim()
     ? normalizeImageForStorage(settings.logoUrl).slice(0, 400000)
     : '';
+  const safePwaIconUrl =
+    safeLogoUrl && (settings.pwaIconUrl || '').trim()
+      ? normalizeImageForStorage(settings.pwaIconUrl).slice(0, 400000)
+      : '';
+  const safeLogoUpdatedAt = (settings.logoUpdatedAt || '').trim().slice(0, 64);
   const safeLogoMode: LogoDisplayMode =
     typeof settings.logoDisplayMode === 'string' &&
     VALID_LOGO_MODES.includes(settings.logoDisplayMode as LogoDisplayMode)
@@ -820,6 +827,8 @@ export async function saveStoreSettings(settings: StoreSettings): Promise<void> 
     storeName: (settings.storeName || DEFAULT_STORE_SETTINGS.storeName).trim().slice(0, 100),
     storeSubtitle: (settings.storeSubtitle || '').trim().slice(0, 100),
     logoUrl: safeLogoUrl,
+    pwaIconUrl: safePwaIconUrl,
+    logoUpdatedAt: safeLogoUpdatedAt,
     logoDisplayMode: safeLogoMode,
     logoHeight: safeLogoHeight,
     fontScale: safeFontScale,

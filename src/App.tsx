@@ -18,6 +18,15 @@ import AuthModal from './components/AuthModal';
 import ClientOrdersModal from './components/ClientOrdersModal';
 import ClientProfileModal from './components/ClientProfileModal';
 import AdminDashboardModal, { AdminTab } from './components/AdminDashboardModal';
+import PWAUpdateBanner from './components/PWAUpdateBanner';
+import { usePWAInstall } from './hooks/usePWAInstall';
+import {
+  computeLogoSignature,
+  syncDocumentPwaBranding,
+  purgePwaAssetCachesAndUpdateSW,
+  PWA_APPLIED_LOGO_KEY,
+  PWA_UPDATED_NOTICE_KEY,
+} from './utils/pwaBranding';
 import { PRODUCTS, REVIEWS } from './data/mockData';
 import {
   Product,
@@ -181,6 +190,21 @@ export default function App() {
       return false;
     }
   });
+  const { isInstalled, isIOS, hasSwUpdate } = usePWAInstall();
+  const [hasLogoUpdate, setHasLogoUpdate] = useState(false);
+  const [isUpdatingLogo, setIsUpdatingLogo] = useState(false);
+  const [dismissedLogoBanner, setDismissedLogoBanner] = useState(false);
+  const [justUpdatedLogoNotice, setJustUpdatedLogoNotice] = useState<boolean>(() => {
+    try {
+      const flag = sessionStorage.getItem(PWA_UPDATED_NOTICE_KEY) === '1';
+      if (flag) {
+        sessionStorage.removeItem(PWA_UPDATED_NOTICE_KEY);
+      }
+      return flag;
+    } catch {
+      return false;
+    }
+  });
 
   const hasLoadedCartForUid = useRef<string | null>(null);
   const seenPendingOrderIdsRef = useRef<Set<string> | null>(null);
@@ -263,12 +287,58 @@ export default function App() {
 
   useEffect(() => {
     applyFontScaleToDocument(storeSettings.fontScale);
-    if (storeSettings.storeName) {
-      document.title = storeSettings.storeSubtitle
-        ? `${storeSettings.storeName} | ${storeSettings.storeSubtitle}`
-        : storeSettings.storeName;
+    syncDocumentPwaBranding(storeSettings);
+  }, [
+    storeSettings.fontScale,
+    storeSettings.storeName,
+    storeSettings.storeSubtitle,
+    storeSettings.logoUrl,
+    storeSettings.pwaIconUrl,
+    storeSettings.logoUpdatedAt,
+  ]);
+
+  const currentLogoSig = useMemo(
+    () => computeLogoSignature(storeSettings),
+    [storeSettings.logoUrl, storeSettings.pwaIconUrl, storeSettings.logoUpdatedAt]
+  );
+
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    try {
+      const applied = localStorage.getItem(PWA_APPLIED_LOGO_KEY);
+      if (applied === null) {
+        if (!isInstalled || currentLogoSig === 'default') {
+          localStorage.setItem(PWA_APPLIED_LOGO_KEY, currentLogoSig);
+          setHasLogoUpdate(false);
+        } else {
+          setHasLogoUpdate(true);
+        }
+        return;
+      }
+      setHasLogoUpdate(isInstalled && applied !== currentLogoSig);
+    } catch {
+      setHasLogoUpdate(false);
     }
-  }, [storeSettings.fontScale, storeSettings.storeName, storeSettings.storeSubtitle]);
+  }, [settingsLoaded, isInstalled, currentLogoSig]);
+
+  const handleTriggerLogoUpdate = async () => {
+    setIsUpdatingLogo(true);
+    try {
+      await purgePwaAssetCachesAndUpdateSW();
+      syncDocumentPwaBranding(storeSettings);
+      try {
+        localStorage.setItem(PWA_APPLIED_LOGO_KEY, currentLogoSig);
+        sessionStorage.setItem(PWA_UPDATED_NOTICE_KEY, '1');
+      } catch {
+        // Ignore storage errors
+      }
+      setHasLogoUpdate(false);
+      window.location.reload();
+    } catch {
+      setIsUpdatingLogo(false);
+      showToast('Não foi possível atualizar agora. Tente novamente.');
+    }
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => setBootTimedOut(true), 2500);
@@ -936,10 +1006,14 @@ export default function App() {
         storeName={storeSettings.storeName}
         storeSubtitle={storeSettings.storeSubtitle}
         logoUrl={storeSettings.logoUrl}
+        pwaIconUrl={storeSettings.pwaIconUrl}
         logoDisplayMode={storeSettings.logoDisplayMode}
         logoHeight={storeSettings.logoHeight}
         brandTitleSize={storeSettings.brandTitleSize}
         onEditBrand={isAdmin ? () => openAdminTab('store') : undefined}
+        hasLogoUpdate={hasLogoUpdate || (isInstalled && hasSwUpdate)}
+        isUpdatingLogo={isUpdatingLogo}
+        onTriggerLogoUpdate={handleTriggerLogoUpdate}
         contactEmail={storeSettings.contactEmail}
         instagramUrl={storeSettings.instagramUrl}
         cartCount={cartItems.reduce((acc, item) => acc + item.quantity, 0)}
@@ -1272,7 +1346,7 @@ export default function App() {
                   <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/65 via-black/25 to-transparent" />
 
                   {activeHeroProduct && (
-                    <div className="absolute bottom-4 left-4 sm:bottom-6 sm:left-7 z-10 max-w-[65%] sm:max-w-[70%] bg-black/55 backdrop-blur-md text-white px-3.5 py-2 rounded-2xl border border-white/15 flex items-center gap-2.5">
+                    <div className="absolute bottom-4 left-4 sm:bottom-6 sm:left-7 xl:bottom-8 z-10 max-w-[65%] sm:max-w-[70%] bg-black/55 backdrop-blur-md text-white px-3.5 py-2 rounded-2xl border border-white/15 flex items-center gap-2.5">
                       <div className="w-7 h-7 rounded-full bg-pink-500 text-white flex items-center justify-center shrink-0">
                         <ShoppingCart size={13} />
                       </div>
@@ -1328,7 +1402,7 @@ export default function App() {
                   )}
                 </div>
               </div>
-              <div className="absolute -bottom-6 -left-6 bg-white p-6 rounded-3xl shadow-xl hidden xl:block">
+              <div className="absolute -bottom-16 left-6 z-20 bg-white px-5 py-4 rounded-3xl shadow-xl border border-gray-100 hidden xl:block">
                 <div className="flex items-center gap-4">
                   <div className="w-10 h-10 bg-pink-500 rounded-full flex items-center justify-center text-white font-bold text-sm">
                     {storeSettings.heroStatsNumber || '10+'}
@@ -1642,6 +1716,28 @@ export default function App() {
           isAuthModalOpen
         }
         onClick={() => setIsCartOpen(true)}
+      />
+
+      <PWAUpdateBanner
+        isVisible={
+          isInstalled &&
+          (hasLogoUpdate || hasSwUpdate) &&
+          !dismissedLogoBanner &&
+          !isCartOpen &&
+          !isAdminModalOpen &&
+          !isOrdersModalOpen &&
+          !isProfileModalOpen &&
+          !isAuthModalOpen
+        }
+        justUpdatedNotice={justUpdatedLogoNotice}
+        storeName={storeSettings.storeName}
+        logoUrl={storeSettings.logoUrl}
+        pwaIconUrl={storeSettings.pwaIconUrl}
+        isUpdating={isUpdatingLogo}
+        isIOS={isIOS}
+        onUpdateClick={handleTriggerLogoUpdate}
+        onDismiss={() => setDismissedLogoBanner(true)}
+        onDismissJustUpdated={() => setJustUpdatedLogoNotice(false)}
       />
 
       <ReviewForm

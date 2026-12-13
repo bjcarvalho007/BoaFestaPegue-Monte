@@ -16,6 +16,10 @@ import {
   notifyUserPush,
   broadcastPush,
 } from './api/_lib/push.ts';
+import {
+  buildDynamicManifest,
+  resolvePwaIconBinary,
+} from './api/_lib/pwaBranding.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -46,6 +50,41 @@ async function startServer() {
     const result = await fetchDriveFolderImages(folderInput);
     res.setHeader('Cache-Control', 'public, max-age=120');
     res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.get(['/manifest.webmanifest', '/api/manifest', '/api/manifest.webmanifest'], async (_req, res) => {
+    try {
+      const manifest = await buildDynamicManifest();
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.json(manifest);
+    } catch {
+      res.status(500).json({ ok: false, error: 'Erro ao gerar manifest.' });
+    }
+  });
+
+  app.get('/api/pwa-icon', async (req, res) => {
+    const rawSize = Array.isArray(req.query.size) ? req.query.size[0] : req.query.size;
+    const size = Math.min(512, Math.max(48, Number(rawSize) || 192));
+    const rawMask = Array.isArray(req.query.maskable)
+      ? req.query.maskable[0]
+      : req.query.maskable;
+    const maskable = rawMask === '1' || rawMask === 'true';
+    const rawVersion = Array.isArray(req.query.v) ? req.query.v[0] : req.query.v;
+
+    try {
+      const icon = await resolvePwaIconBinary(size, maskable, Boolean(rawVersion));
+      res.setHeader('Content-Type', icon.contentType);
+      res.setHeader(
+        'Cache-Control',
+        rawVersion
+          ? 'public, max-age=31536000, immutable'
+          : 'no-cache, no-store, must-revalidate'
+      );
+      res.send(icon.buffer);
+    } catch {
+      res.status(404).send('Icon not found');
+    }
   });
 
   app.get('/api/push/vapid-public-key', async (_req, res) => {

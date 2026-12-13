@@ -48,6 +48,8 @@ export interface StoreSettings {
   storeName: string;
   storeSubtitle: string;
   logoUrl?: string;
+  pwaIconUrl?: string;
+  logoUpdatedAt?: string;
   logoDisplayMode?: LogoDisplayMode;
   logoHeight?: number;
   fontScale?: number;

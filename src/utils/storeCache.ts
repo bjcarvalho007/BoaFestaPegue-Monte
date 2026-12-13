@@ -45,6 +45,7 @@ export function writeCachedStoreSettings(settings: StoreSettings): void {
       const slim: StoreSettings = {
         ...settings,
         logoUrl: settings.logoUrl?.startsWith('data:') ? '' : settings.logoUrl,
+        pwaIconUrl: settings.pwaIconUrl?.startsWith('data:') ? '' : settings.pwaIconUrl,
         heroImage: settings.heroImage?.startsWith('data:') ? '' : settings.heroImage,
         heroImages: [],
       };

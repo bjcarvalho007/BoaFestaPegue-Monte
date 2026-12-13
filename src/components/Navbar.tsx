@@ -29,10 +29,14 @@ interface NavbarProps {
   storeName: string;
   storeSubtitle: string;
   logoUrl?: string;
+  pwaIconUrl?: string;
   logoDisplayMode?: LogoDisplayMode;
   logoHeight?: number;
   brandTitleSize?: TextSizeOption;
   onEditBrand?: () => void;
+  hasLogoUpdate?: boolean;
+  isUpdatingLogo?: boolean;
+  onTriggerLogoUpdate?: () => void | Promise<void>;
   contactEmail: string;
   instagramUrl: string;
   cartCount: number;
@@ -53,10 +57,14 @@ export default function Navbar({
   storeName,
   storeSubtitle,
   logoUrl,
+  pwaIconUrl,
   logoDisplayMode = 'both',
   logoHeight = 44,
   brandTitleSize = 'md',
   onEditBrand,
+  hasLogoUpdate = false,
+  isUpdatingLogo = false,
+  onTriggerLogoUpdate,
   contactEmail,
   instagramUrl,
   cartCount,
@@ -97,10 +105,13 @@ export default function Navbar({
         <div className="flex items-center gap-3 flex-1">
           <button
             onClick={() => setIsMenuOpen(!isMenuOpen)}
-            className="lg:hidden p-2 hover:bg-gray-100 rounded-full transition-colors active:scale-95"
+            className="relative lg:hidden p-2 hover:bg-gray-100 rounded-full transition-colors active:scale-95"
             aria-label="Abrir menu"
           >
             <Menu size={22} />
+            {hasLogoUpdate && (
+              <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-pink-500 ring-2 ring-white animate-pulse" />
+            )}
           </button>
 
           <div className="hidden lg:flex items-center gap-7">
@@ -170,7 +181,7 @@ export default function Navbar({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 md:gap-3">
-            <PWAInstallButton variant="navbar" />
+            <PWAInstallButton variant="navbar" storeName={storeName} />
 
             <button
               className="xl:hidden p-1.5 sm:p-2 text-gray-600 hover:bg-gray-100 rounded-full transition-colors"
@@ -487,7 +498,15 @@ export default function Navbar({
                       </button>
                     </>
                   )}
-                  <PWAInstallButton variant="drawer" />
+                  <PWAInstallButton
+                    variant="drawer"
+                    storeName={storeName}
+                    logoUrl={logoUrl}
+                    pwaIconUrl={pwaIconUrl}
+                    hasLogoUpdate={hasLogoUpdate}
+                    isUpdatingLogo={isUpdatingLogo}
+                    onTriggerLogoUpdate={onTriggerLogoUpdate}
+                  />
                 </div>
               </div>
 

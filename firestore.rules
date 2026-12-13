@@ -70,7 +70,7 @@ service cloud.firestore {
     function isValidStoreSettings(data) {
       return data.keys().hasAll(['storeName', 'location', 'whatsappNumber', 'contactEmail']) &&
         data.keys().hasOnly([
-          'storeName', 'storeSubtitle', 'logoUrl', 'logoDisplayMode', 'logoHeight',
+          'storeName', 'storeSubtitle', 'logoUrl', 'pwaIconUrl', 'logoUpdatedAt', 'logoDisplayMode', 'logoHeight',
           'fontScale', 'brandTitleSize', 'heroTitleSize', 'heroDescSize',
           'sectionTitleSize', 'cardTitleSize', 'cardDescSize',
           'heroBadge', 'heroTitleLine1',
@@ -88,6 +88,8 @@ service cloud.firestore {
         data.whatsappNumber is string && data.whatsappNumber.size() <= 30 &&
         data.contactEmail is string && data.contactEmail.size() <= 200 &&
         (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 400000)) &&
+        (!('pwaIconUrl' in data) || (data.pwaIconUrl is string && data.pwaIconUrl.size() <= 400000)) &&
+        (!('logoUpdatedAt' in data) || (data.logoUpdatedAt is string && data.logoUpdatedAt.size() <= 64)) &&
         (!('logoDisplayMode' in data) || (data.logoDisplayMode is string && data.logoDisplayMode in ['both', 'logo_only', 'text_only'])) &&
         (!('logoHeight' in data) || (data.logoHeight is number && data.logoHeight >= 24 && data.logoHeight <= 120)) &&
         (!('fontScale' in data) || (data.fontScale is number && data.fontScale >= 75 && data.fontScale <= 140)) &&

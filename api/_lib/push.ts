@@ -515,8 +515,8 @@ async function sendToSubscriptions(
     body: payload.body.slice(0, 400),
     tag: (payload.tag || `boa-festa-${Date.now()}`).slice(0, 120),
     url: payload.url || '/',
-    icon: '/pwa-192x192.png',
-    badge: '/pwa-192x192.png',
+    icon: '/api/pwa-icon?size=192',
+    badge: '/api/pwa-icon?size=192',
   });
 
   const map = await loadSubscriptions();
