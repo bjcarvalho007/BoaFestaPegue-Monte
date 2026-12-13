@@ -19,15 +19,25 @@ function simpleHash(input: string): string {
   return (hash >>> 0).toString(36);
 }
 
+export const DEFAULT_LOGO_ASSET = '/assets/aistudio/baixados_fd905025.webp';
+export const DEFAULT_LOGO_VERSION = 'boafesta-logo-v2';
+
 export function computeLogoSignature(
   settings: Pick<StoreSettings, 'logoUrl' | 'pwaIconUrl' | 'logoUpdatedAt'>
 ): string {
   const rawIcon = (settings.pwaIconUrl || '').trim();
   const rawLogo = (settings.logoUrl || '').trim();
-  if (!rawIcon && !rawLogo) {
-    return 'default';
-  }
   const explicitStamp = (settings.logoUpdatedAt || '').trim();
+  const isDefaultOfficial =
+    (!rawIcon && !rawLogo) ||
+    (rawLogo === DEFAULT_LOGO_ASSET && (!rawIcon || rawIcon === '/pwa-512x512.png'));
+
+  if (isDefaultOfficial) {
+    return explicitStamp && explicitStamp !== DEFAULT_LOGO_VERSION
+      ? `${explicitStamp}_${DEFAULT_LOGO_VERSION}`
+      : DEFAULT_LOGO_VERSION;
+  }
+
   if (explicitStamp) {
     return `${explicitStamp}_${simpleHash(rawIcon || rawLogo)}`;
   }
@@ -103,7 +113,7 @@ export async function generateSquarePwaIconPng(source: File | string): Promise<s
 
       const candidate = canvas.toDataURL('image/png');
       bestPng = candidate;
-      if (candidate.length <= 165000) {
+      if (candidate.length <= 120000) {
         break;
       }
     }
@@ -134,23 +144,25 @@ export function syncDocumentPwaBranding(settings: StoreSettings): string {
     appleTitle.content = settings.storeName.trim().slice(0, 24);
   }
 
+  const isDefaultSig = sig === DEFAULT_LOGO_VERSION;
   const encodedSig = encodeURIComponent(sig);
-  const manifestHref =
-    sig === 'default' ? '/manifest.webmanifest?v=default' : `/manifest.webmanifest?v=${encodedSig}`;
+  const manifestHref = `/manifest.webmanifest?v=${encodedSig}`;
   const manifestLink = document.getElementById('app-manifest') as HTMLLinkElement | null;
   if (manifestLink && manifestLink.getAttribute('href') !== manifestHref) {
     manifestLink.setAttribute('href', manifestHref);
   }
 
-  const faviconHref =
-    sig === 'default' ? '/pwa-192x192.png' : `/api/pwa-icon?size=192&v=${encodedSig}`;
+  const faviconHref = isDefaultSig
+    ? `/pwa-192x192.png?v=${DEFAULT_LOGO_VERSION}`
+    : `/api/pwa-icon?size=192&v=${encodedSig}`;
   const faviconLink = document.getElementById('app-favicon') as HTMLLinkElement | null;
   if (faviconLink && faviconLink.getAttribute('href') !== faviconHref) {
     faviconLink.setAttribute('href', faviconHref);
   }
 
-  const appleIconHref =
-    sig === 'default' ? '/apple-touch-icon.png' : `/api/pwa-icon?size=180&v=${encodedSig}`;
+  const appleIconHref = isDefaultSig
+    ? `/apple-touch-icon.png?v=${DEFAULT_LOGO_VERSION}`
+    : `/api/pwa-icon?size=180&v=${encodedSig}`;
   const appleIconLink = document.getElementById('app-apple-icon') as HTMLLinkElement | null;
   if (appleIconLink && appleIconLink.getAttribute('href') !== appleIconHref) {
     appleIconLink.setAttribute('href', appleIconHref);

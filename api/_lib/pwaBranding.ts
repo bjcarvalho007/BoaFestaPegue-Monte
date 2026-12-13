@@ -8,6 +8,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 const FIREBASE_PROJECT_ID = process.env.VITE_FIREBASE_PROJECT_ID || 'boa-festa';
+const DEFAULT_LOGO_ASSET = '/assets/aistudio/baixados_fd905025.webp';
+const DEFAULT_LOGO_VERSION = 'boafesta-logo-v2';
 
 export interface PublicStoreBranding {
   storeName: string;
@@ -23,9 +25,9 @@ const DEFAULT_BRANDING: PublicStoreBranding = {
   storeSubtitle: 'Pegue & Monte',
   heroDescription:
     'Kits decorativos Pegue & Monte. A solução prática, econômica e elegante para transformar sua festa.',
-  logoUrl: '',
-  pwaIconUrl: '',
-  logoUpdatedAt: '',
+  logoUrl: DEFAULT_LOGO_ASSET,
+  pwaIconUrl: '/pwa-512x512.png',
+  logoUpdatedAt: DEFAULT_LOGO_VERSION,
 };
 
 let cachedBranding: { data: PublicStoreBranding; expiresAt: number } | null = null;
@@ -39,7 +41,7 @@ function readFirestoreString(
 }
 
 export function computeShortVersion(value: string): string {
-  if (!value) return 'default';
+  if (!value) return DEFAULT_LOGO_VERSION;
   return crypto.createHash('sha1').update(value).digest('hex').slice(0, 12);
 }
 
@@ -49,7 +51,7 @@ export async function fetchStoreBranding(forceRefresh = false): Promise<PublicSt
   }
 
   try {
-    const endpoint = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/settings/main`;
+    const endpoint = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/settings/store`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3500);
     const res = await fetch(endpoint, { signal: controller.signal }).finally(() =>
@@ -68,19 +70,23 @@ export async function fetchStoreBranding(forceRefresh = false): Promise<PublicSt
       return DEFAULT_BRANDING;
     }
 
+    const rawLogo = readFirestoreString(fields, 'logoUrl');
+    const rawPwaIcon = readFirestoreString(fields, 'pwaIconUrl');
+    const rawLogoUpdatedAt = readFirestoreString(fields, 'logoUpdatedAt');
+
     const data: PublicStoreBranding = {
       storeName: readFirestoreString(fields, 'storeName') || DEFAULT_BRANDING.storeName,
       storeSubtitle: readFirestoreString(fields, 'storeSubtitle'),
       heroDescription:
         readFirestoreString(fields, 'heroDescription') || DEFAULT_BRANDING.heroDescription,
-      logoUrl: readFirestoreString(fields, 'logoUrl'),
-      pwaIconUrl: readFirestoreString(fields, 'pwaIconUrl'),
-      logoUpdatedAt: readFirestoreString(fields, 'logoUpdatedAt'),
+      logoUrl: rawLogo || DEFAULT_BRANDING.logoUrl,
+      pwaIconUrl: rawLogo ? rawPwaIcon : DEFAULT_BRANDING.pwaIconUrl,
+      logoUpdatedAt: rawLogo ? rawLogoUpdatedAt : DEFAULT_LOGO_VERSION,
     };
 
     cachedBranding = {
       data,
-      expiresAt: Date.now() + 10_000,
+      expiresAt: Date.now() + 2000,
     };
     return data;
   } catch {
@@ -103,8 +109,12 @@ export async function buildDynamicManifest() {
     ? `${branding.storeName} - ${branding.storeSubtitle}`
     : branding.storeName;
   const shortName = branding.storeName.trim().slice(0, 12) || 'Boa Festa';
+  const isCustomRemoteOrData =
+    Boolean(branding.logoUrl) &&
+    branding.logoUrl !== DEFAULT_LOGO_ASSET &&
+    branding.logoUrl !== '/pwa-512x512.png';
+
   const iconSource = branding.pwaIconUrl || branding.logoUrl;
-  const hasCustomLogo = Boolean(iconSource);
   const version = branding.logoUpdatedAt
     ? branding.logoUpdatedAt.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32)
     : computeShortVersion(iconSource);
@@ -113,7 +123,7 @@ export async function buildDynamicManifest() {
     ? 'image/png'
     : inferImageMimeType(branding.logoUrl);
 
-  const icons = hasCustomLogo
+  const icons = isCustomRemoteOrData
     ? [
         {
           src: `/api/pwa-icon?size=192&v=${encodeURIComponent(version)}`,
@@ -136,19 +146,19 @@ export async function buildDynamicManifest() {
       ]
     : [
         {
-          src: '/pwa-192x192.png',
+          src: `/pwa-192x192.png?v=${DEFAULT_LOGO_VERSION}`,
           sizes: '192x192',
           type: 'image/png',
           purpose: 'any',
         },
         {
-          src: '/pwa-512x512.png',
+          src: `/pwa-512x512.png?v=${DEFAULT_LOGO_VERSION}`,
           sizes: '512x512',
           type: 'image/png',
           purpose: 'any',
         },
         {
-          src: '/pwa-maskable-512x512.png',
+          src: `/pwa-maskable-512x512.png?v=${DEFAULT_LOGO_VERSION}`,
           sizes: '512x512',
           type: 'image/png',
           purpose: 'maskable',
@@ -179,6 +189,36 @@ function decodeDataImageUrl(dataUrl: string): { buffer: Buffer; contentType: str
   return { buffer, contentType };
 }
 
+async function readLocalPublicFile(relativeWebPath: string): Promise<{ buffer: Buffer; contentType: string } | null> {
+  const cleanRel = relativeWebPath.replace(/^\/+/, '');
+  if (!cleanRel || cleanRel.includes('..')) return null;
+
+  const candidatePaths = [
+    path.resolve(process.cwd(), 'public', cleanRel),
+    path.resolve(process.cwd(), 'dist', cleanRel),
+  ];
+
+  const ext = path.extname(cleanRel).toLowerCase();
+  const contentType =
+    ext === '.webp'
+      ? 'image/webp'
+      : ext === '.jpg' || ext === '.jpeg'
+        ? 'image/jpeg'
+        : 'image/png';
+
+  for (const filePath of candidatePaths) {
+    try {
+      const buffer = await fs.readFile(filePath);
+      if (buffer.length > 0) {
+        return { buffer, contentType };
+      }
+    } catch {
+      // Try next path
+    }
+  }
+  return null;
+}
+
 async function readStaticFallbackIcon(
   size: number,
   maskable: boolean
@@ -192,21 +232,8 @@ async function readStaticFallbackIcon(
     fileName = 'pwa-192x192.png';
   }
 
-  const candidatePaths = [
-    path.resolve(process.cwd(), 'public', fileName),
-    path.resolve(process.cwd(), 'dist', fileName),
-  ];
-
-  for (const filePath of candidatePaths) {
-    try {
-      const buffer = await fs.readFile(filePath);
-      if (buffer.length > 0) {
-        return { buffer, contentType: 'image/png' };
-      }
-    } catch {
-      // Try next path
-    }
-  }
+  const found = await readLocalPublicFile(fileName);
+  if (found) return found;
 
   throw new Error('Default PWA icon not found');
 }
@@ -214,15 +241,35 @@ async function readStaticFallbackIcon(
 export async function resolvePwaIconBinary(
   size: number,
   maskable: boolean,
-  forceRefresh = false
+  forceRefresh = true
 ): Promise<{ buffer: Buffer; contentType: string; isCustom: boolean }> {
   const branding = await fetchStoreBranding(forceRefresh);
+
+  if (
+    branding.logoUrl === DEFAULT_LOGO_ASSET ||
+    (!branding.logoUrl && !branding.pwaIconUrl)
+  ) {
+    const fallback = await readStaticFallbackIcon(size, maskable);
+    return { ...fallback, isCustom: false };
+  }
+
   const candidates = [branding.pwaIconUrl, branding.logoUrl].filter(Boolean);
 
   for (const src of candidates) {
     const decoded = decodeDataImageUrl(src);
     if (decoded) {
       return { ...decoded, isCustom: true };
+    }
+
+    if (src.startsWith('/')) {
+      if (src === '/pwa-512x512.png' || src === DEFAULT_LOGO_ASSET) {
+        const fallback = await readStaticFallbackIcon(size, maskable);
+        return { ...fallback, isCustom: false };
+      }
+      const localFile = await readLocalPublicFile(src);
+      if (localFile) {
+        return { ...localFile, isCustom: true };
+      }
     }
 
     if (/^https?:\/\//i.test(src)) {

@@ -307,7 +307,7 @@ export default function App() {
     try {
       const applied = localStorage.getItem(PWA_APPLIED_LOGO_KEY);
       if (applied === null) {
-        if (!isInstalled || currentLogoSig === 'default') {
+        if (!isInstalled) {
           localStorage.setItem(PWA_APPLIED_LOGO_KEY, currentLogoSig);
           setHasLogoUpdate(false);
         } else {

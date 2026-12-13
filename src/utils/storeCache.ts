@@ -5,7 +5,7 @@
 
 import { Product, Review, StoreSettings } from '../types';
 
-const SETTINGS_CACHE_KEY = 'boa_festa_cached_settings_v2';
+const SETTINGS_CACHE_KEY = 'boa_festa_cached_settings_v3';
 const PRODUCTS_CACHE_KEY = 'boa_festa_cached_products_v2';
 const REVIEWS_CACHE_KEY = 'boa_festa_cached_reviews_v2';
 

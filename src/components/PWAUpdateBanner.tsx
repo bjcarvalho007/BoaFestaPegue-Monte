@@ -27,7 +27,10 @@ export default function PWAUpdateBanner({
   onDismiss,
   onDismissJustUpdated,
 }: PWAUpdateBannerProps) {
-  const iconSrc = pwaIconUrl || (logoUrl ? getImageUrl(logoUrl) : '') || '/pwa-192x192.png';
+  const iconSrc =
+    (pwaIconUrl ? getImageUrl(pwaIconUrl) : '') ||
+    (logoUrl ? getImageUrl(logoUrl) : '') ||
+    '/pwa-192x192.png?v=boafesta-logo-v2';
 
   return (
     <AnimatePresence>

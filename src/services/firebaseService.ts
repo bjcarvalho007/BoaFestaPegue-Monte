@@ -94,12 +94,15 @@ function sanitizeTextSize(value: unknown, fallback: TextSizeOption = 'md'): Text
     : fallback;
 }
 
+export const DEFAULT_STORE_LOGO = '/assets/aistudio/baixados_fd905025.webp';
+export const DEFAULT_PWA_ICON = '/pwa-512x512.png';
+
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   storeName: 'BOA FESTA',
   storeSubtitle: 'Pegue & Monte',
-  logoUrl: '',
-  pwaIconUrl: '',
-  logoUpdatedAt: '',
+  logoUrl: DEFAULT_STORE_LOGO,
+  pwaIconUrl: DEFAULT_PWA_ICON,
+  logoUpdatedAt: 'boafesta-logo-v2',
   logoDisplayMode: 'both',
   logoHeight: 44,
   fontScale: 100,
@@ -675,7 +678,19 @@ export function subscribeToStoreSettings(
     doc(db, 'settings', 'store'),
     (snapshot) => {
       if (snapshot.exists()) {
-        onData({ ...DEFAULT_STORE_SETTINGS, ...(snapshot.data() as Partial<StoreSettings>) });
+        const raw = snapshot.data() as Partial<StoreSettings>;
+        const rawLogo = (raw.logoUrl || '').trim();
+        const isTextOnly = raw.logoDisplayMode === 'text_only';
+        const useDefaultOfficial = !rawLogo && !isTextOnly;
+        onData({
+          ...DEFAULT_STORE_SETTINGS,
+          ...raw,
+          logoUrl: useDefaultOfficial ? DEFAULT_STORE_SETTINGS.logoUrl : rawLogo,
+          pwaIconUrl: useDefaultOfficial ? DEFAULT_STORE_SETTINGS.pwaIconUrl : raw.pwaIconUrl || '',
+          logoUpdatedAt: useDefaultOfficial
+            ? DEFAULT_STORE_SETTINGS.logoUpdatedAt
+            : raw.logoUpdatedAt || '',
+        });
       } else {
         onData(null);
       }
@@ -758,8 +773,8 @@ export async function saveStoreSettings(settings: StoreSettings): Promise<void> 
     if (!item || isGoogleDriveFolderUrl(item)) continue;
     const normalized = normalizeImageForStorage(item).slice(0, 400000);
     if (!normalized || seenImages.has(normalized)) continue;
-    // Keep total Firestore store doc comfortably below 1MB limit
-    if (totalPayloadBytes + normalized.length > 720000) continue;
+    // Keep total Firestore store doc comfortably below 1MB limit alongside logo & PWA icon
+    if (totalPayloadBytes + normalized.length > 480000) continue;
     seenImages.add(normalized);
     dedupedHeroImages.push(normalized);
     totalPayloadBytes += normalized.length;
@@ -802,11 +817,15 @@ export async function saveStoreSettings(settings: StoreSettings): Promise<void> 
   const safeLogoUrl = (settings.logoUrl || '').trim()
     ? normalizeImageForStorage(settings.logoUrl).slice(0, 400000)
     : '';
-  const safePwaIconUrl =
-    safeLogoUrl && (settings.pwaIconUrl || '').trim()
+  const isOfficialDefaultLogo = safeLogoUrl === DEFAULT_STORE_LOGO;
+  const safePwaIconUrl = isOfficialDefaultLogo
+    ? DEFAULT_PWA_ICON
+    : safeLogoUrl && (settings.pwaIconUrl || '').trim()
       ? normalizeImageForStorage(settings.pwaIconUrl).slice(0, 400000)
       : '';
-  const safeLogoUpdatedAt = (settings.logoUpdatedAt || '').trim().slice(0, 64);
+  const safeLogoUpdatedAt = isOfficialDefaultLogo
+    ? 'boafesta-logo-v2'
+    : (settings.logoUpdatedAt || '').trim().slice(0, 64);
   const safeLogoMode: LogoDisplayMode =
     typeof settings.logoDisplayMode === 'string' &&
     VALID_LOGO_MODES.includes(settings.logoDisplayMode as LogoDisplayMode)
@@ -872,7 +891,16 @@ export async function saveStoreSettings(settings: StoreSettings): Promise<void> 
     reviewsInitialized: Boolean(settings.reviewsInitialized),
   };
 
-  await setDoc(doc(db, 'settings', 'store'), payload);
+  try {
+    await setDoc(doc(db, 'settings', 'store'), payload);
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      const { pwaIconUrl: _omitPwaIcon, logoUpdatedAt: _omitLogoStamp, ...compatPayload } = payload;
+      await setDoc(doc(db, 'settings', 'store'), compatPayload);
+    } else {
+      throw err;
+    }
+  }
   writeCachedStoreSettings(payload);
   applyFontScaleToDocument(payload.fontScale);
 }

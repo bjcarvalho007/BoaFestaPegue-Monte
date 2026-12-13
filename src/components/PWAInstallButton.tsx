@@ -39,7 +39,10 @@ export default function PWAInstallButton({
   const [showModal, setShowModal] = useState(false);
 
   const hasPendingUpdate = isInstalled && (hasLogoUpdate || hasSwUpdate);
-  const previewIconSrc = pwaIconUrl || (logoUrl ? getImageUrl(logoUrl) : '') || '/pwa-192x192.png';
+  const previewIconSrc =
+    (pwaIconUrl ? getImageUrl(pwaIconUrl) : '') ||
+    (logoUrl ? getImageUrl(logoUrl) : '') ||
+    '/pwa-192x192.png?v=boafesta-logo-v2';
 
   // In drawer, keep installed / update controls visible on any installed device too
   if (!isMobileOrTablet && !(resolvedVariant === 'drawer' && isInstalled)) {

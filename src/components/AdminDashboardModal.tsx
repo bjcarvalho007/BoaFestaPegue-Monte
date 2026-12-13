@@ -62,6 +62,8 @@ import {
 } from '../types';
 import {
   DEFAULT_STORE_SETTINGS,
+  DEFAULT_STORE_LOGO,
+  DEFAULT_PWA_ICON,
   saveProduct,
   deleteProduct,
   seedInitialProducts,
@@ -352,15 +354,29 @@ export default function AdminDashboardModal({
         uploadKitImage(file, 'store-logo'),
         generateSquarePwaIconPng(file),
       ]);
-      setSettingsForm((prev) => ({
-        ...prev,
+      const parsedCategories = categoriesText
+        .split(',')
+        .map((c) => c.trim())
+        .filter(Boolean);
+      const finalCategories = parsedCategories.includes('Todos')
+        ? parsedCategories
+        : ['Todos', ...parsedCategories];
+
+      const nextSettings: StoreSettings = {
+        ...settingsForm,
         logoUrl: url,
-        pwaIconUrl: pwaPng || prev.pwaIconUrl || '',
+        pwaIconUrl: pwaPng || '',
         logoUpdatedAt: String(Date.now()),
-      }));
-      showToast('success', 'Logo carregado! Clique em Publicar Alterações para salvar no site e no ícone do app.');
+        logoDisplayMode:
+          settingsForm.logoDisplayMode === 'text_only' ? 'both' : settingsForm.logoDisplayMode,
+        notificationSound: storeSoundDraft,
+        categories: finalCategories,
+      };
+      setSettingsForm(nextSettings);
+      await saveStoreSettings(nextSettings);
+      showToast('success', 'Nova logo salva e publicada no site e no ícone do app!');
     } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'Erro ao processar a logo.');
+      showToast('error', err instanceof Error ? err.message : 'Erro ao salvar a nova logo.');
     } finally {
       setIsUploadingLogo(false);
     }
@@ -2143,6 +2159,27 @@ export default function AdminDashboardModal({
                                     }}
                                   />
                                 </label>
+                                {settingsForm.logoUrl !== DEFAULT_STORE_LOGO && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSettingsForm({
+                                        ...settingsForm,
+                                        logoUrl: DEFAULT_STORE_LOGO,
+                                        pwaIconUrl: DEFAULT_PWA_ICON,
+                                        logoUpdatedAt: 'boafesta-logo-v2',
+                                        logoDisplayMode:
+                                          settingsForm.logoDisplayMode === 'text_only'
+                                            ? 'both'
+                                            : settingsForm.logoDisplayMode,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 bg-pink-50 hover:bg-pink-100 text-pink-700 px-3 py-2 rounded-xl text-xs font-bold transition-colors"
+                                  >
+                                    <RefreshCw size={13} />
+                                    Usar Logo Oficial
+                                  </button>
+                                )}
                                 {settingsForm.logoUrl && (
                                   <button
                                     type="button"
@@ -2151,6 +2188,7 @@ export default function AdminDashboardModal({
                                         ...settingsForm,
                                         logoUrl: '',
                                         pwaIconUrl: '',
+                                        logoDisplayMode: 'text_only',
                                         logoUpdatedAt: String(Date.now()),
                                       })
                                     }
@@ -2160,6 +2198,14 @@ export default function AdminDashboardModal({
                                     Remover Logo
                                   </button>
                                 )}
+                                <button
+                                  type="submit"
+                                  disabled={isSaving || isUploadingLogo}
+                                  className="inline-flex items-center gap-1.5 bg-pink-500 hover:bg-pink-600 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition-colors disabled:opacity-60"
+                                >
+                                  <Save size={13} />
+                                  Salvar Logo
+                                </button>
                               </div>
                               <input
                                 type="text"
@@ -2169,13 +2215,17 @@ export default function AdminDashboardModal({
                                     ...settingsForm,
                                     logoUrl: e.target.value,
                                     pwaIconUrl: '',
+                                    logoDisplayMode:
+                                      e.target.value.trim() && settingsForm.logoDisplayMode === 'text_only'
+                                        ? 'both'
+                                        : settingsForm.logoDisplayMode,
                                   })
                                 }
                                 placeholder="Ou cole o link da imagem / Google Drive da logo..."
                                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs outline-none focus:border-pink-400"
                               />
                               <p className="text-[11px] text-slate-500">
-                                Esta logo também será usada como <strong>ícone do aplicativo instalado</strong> e nas notificações no celular.
+                                Ao subir do aparelho, a logo já é salva automaticamente no site e no <strong>ícone do aplicativo instalado</strong>. Se colar link ou restaurar, clique em <strong>Salvar Logo</strong>.
                               </p>
                             </div>
                           </div>
