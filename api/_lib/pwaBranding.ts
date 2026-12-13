@@ -22,9 +22,9 @@ export interface PublicStoreBranding {
 
 const DEFAULT_BRANDING: PublicStoreBranding = {
   storeName: 'Boa Festa',
-  storeSubtitle: 'Pegue & Monte',
+  storeSubtitle: '',
   heroDescription:
-    'Kits decorativos Pegue & Monte. A solução prática, econômica e elegante para transformar sua festa.',
+    'Aqui, cada detalhe é pensado com carinho para transformar suas ideias em produtos únicos e especiais. com personalizados em geral, desenvolvidos de acordo com o seu gosto, estilo e necessidade.',
   logoUrl: DEFAULT_LOGO_ASSET,
   pwaIconUrl: '/pwa-512x512.png',
   logoUpdatedAt: DEFAULT_LOGO_VERSION,

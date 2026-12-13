@@ -99,7 +99,7 @@ export const DEFAULT_PWA_ICON = '/pwa-512x512.png';
 
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   storeName: 'BOA FESTA',
-  storeSubtitle: 'Pegue & Monte',
+  storeSubtitle: '',
   logoUrl: DEFAULT_STORE_LOGO,
   pwaIconUrl: DEFAULT_PWA_ICON,
   logoUpdatedAt: 'boafesta-logo-v2',
@@ -117,21 +117,21 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   heroTitleLine2: 'Dos Seus',
   heroTitleHighlight: 'Sonhos',
   heroDescription:
-    'Kits decorativos Pegue & Monte. A solução prática, econômica e elegante para transformar qualquer ambiente.',
+    'Aqui, cada detalhe é pensado com carinho para transformar suas ideias em produtos únicos e especiais. com personalizados em geral, desenvolvidos de acordo com o seu gosto, estilo e necessidade.',
   heroImage:
     'https://images.unsplash.com/photo-1530103043960-ef38714abb15?auto=format&fit=crop&w=1200&q=80',
   heroStatsNumber: '10+',
   heroStatsTitle: 'Anos de Festa',
   heroStatsSubtitle: 'Tradição em realizar sonhos',
   catalogTitle: 'Escolha seu Tema',
-  catalogSubtitle: 'Kits completos prontos para a sua festa',
+  catalogSubtitle: 'Produtos personalizados prontos para a sua festa',
   howItWorksTitle: 'Como Funciona',
-  howItWorksSubtitle: 'Locação simples e sem complicação',
+  howItWorksSubtitle: 'Pedido simples e sem complicação',
   howItWorksSteps: [
-    { step: '01', title: 'Escolha', desc: 'Navegue pelos temas e selecione o kit perfeito para sua celebração.' },
-    { step: '02', title: 'Reserve', desc: 'Reserve o kit com antecedência para garantir a data da sua festa.' },
-    { step: '03', title: 'Retire', desc: 'Retire o kit completo e limpo em nosso ponto de entrega.' },
-    { step: '04', title: 'Celebre', desc: 'Monte do seu jeito e aproveite momentos inesquecíveis!' },
+    { step: '01', title: 'Escolha', desc: 'Navegue pelos temas e selecione o produto perfeito para sua celebração.' },
+    { step: '02', title: 'Reserve', desc: 'Faça seu pedido com antecedência para garantir a data da sua festa.' },
+    { step: '03', title: 'Retire', desc: 'Retire seu pedido completo e caprichado em nosso ponto de entrega.' },
+    { step: '04', title: 'Celebre', desc: 'Aproveite cada detalhe personalizado e celebre momentos inesquecíveis!' },
   ],
   testimonialsTitle: 'O que nossos clientes dizem',
   location: 'Araguaína - TO',

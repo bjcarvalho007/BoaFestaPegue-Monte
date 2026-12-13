@@ -1528,7 +1528,7 @@ export default function App() {
                 {storeSettings.howItWorksTitle ?? 'Como Funciona'}
               </h2>
               <p className="text-gray-400 text-[10px] md:text-xs font-bold uppercase tracking-[0.3em]">
-                {storeSettings.howItWorksSubtitle ?? 'Locação simples e sem complicação'}
+                {storeSettings.howItWorksSubtitle ?? 'Pedido simples e sem complicação'}
               </p>
             </div>
 

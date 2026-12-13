@@ -19,7 +19,7 @@
     },
     "Product": {
       "title": "Product",
-      "description": "Kit de decoração Pegue & Monte do catálogo",
+      "description": "Produto personalizado do catálogo",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
